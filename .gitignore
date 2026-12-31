@@ -12,3 +12,4 @@ licenses*.txt
 !sample/licenses-good.txt
 *.csv
 !advisory_features.json
+!/sitemap.xml

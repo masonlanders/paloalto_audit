@@ -2,6 +2,8 @@
 
 **<https://paloaudit.masonlanders.com>**
 
+Built by [Mason Landers](https://masonlanders.com), network security engineer.
+
 A read-only script that finds risky rules and settings in a Palo Alto Networks firewall configuration and explains how to fix them. It runs on your own computer and needs only Python 3.9 or newer.
 
 Not affiliated with Palo Alto Networks.

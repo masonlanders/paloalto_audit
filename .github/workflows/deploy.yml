@@ -34,7 +34,7 @@ jobs:
           ADVISORIES: 2220a5f224ce3026003e12375961511170d1c410b6d17884dd62dbfd4efa57ce
         run: |
           mkdir _site
-          cp -r index.html CNAME css js img _site/
+          cp -r index.html CNAME robots.txt sitemap.xml css js img _site/
           # Build the sample reports from made-up data. The advisory list is pinned to one commit, so
           # the grades always match the pictures on the site. To refresh: change ADVISORIES, then the pictures.
           mkdir "$RUNNER_TEMP/advisories"

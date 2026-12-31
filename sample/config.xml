@@ -6,7 +6,7 @@
   </users></mgt-config>
   <devices><entry name="localhost.localdomain">
     <deviceconfig><system>
-      <hostname>demo-fw</hostname>
+      <hostname>sample-firewall</hostname>
       <service><disable-http>no</disable-http><disable-telnet>yes</disable-telnet></service>
     </system></deviceconfig>
     <network>

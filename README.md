@@ -16,6 +16,8 @@ python3 audit.py sample/config.xml
 
 The sample is a made-up firewall with deliberate mistakes.
 
+See a [sample PDF report](https://paloaudit.masonlanders.com/sample-report.pdf).
+
 ## Audit your firewall
 
 **From a file.** In the web interface: Device > Setup > Operations > Export named configuration snapshot > `running-config.xml`.

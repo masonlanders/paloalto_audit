@@ -1,0 +1,11 @@
+Made-up license details for the sample report.
+
+License entry:
+Feature: Threat Prevention
+Expires: January 01, 2025
+Expired?: yes
+
+License entry:
+Feature: WildFire License
+Expires: Never
+Expired?: no

@@ -32,7 +32,11 @@ jobs:
       - name: Stage site
         run: |
           mkdir _site
-          cp -r index.html CNAME css js _site/
+          cp -r index.html CNAME css js img _site/
+          # Build the sample report from made-up data.
+          # Exit code 1 only means the sample has serious findings, which it should.
+          python3 audit.py sample/config.xml --licenses sample/licenses.txt --pdf _site/sample-report.pdf > /dev/null || [ $? -eq 1 ]
+          chmod 644 _site/sample-report.pdf
           # Stamp asset URLs with this commit so browsers fetch new CSS/JS after each deploy.
           sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" _site/index.html
 

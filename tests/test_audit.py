@@ -113,7 +113,7 @@ class LiveApi(unittest.TestCase):
 
     def test_reads_config_with_matching_fingerprint(self):
         report = audit.audit(audit.fetch_config(self.host, "test-key", self.fingerprint))
-        self.assertEqual(report["hostname"], "demo-fw")
+        self.assertEqual(report["hostname"], "sample-firewall")
         path, key, body = self.requests[0]
         self.assertEqual(key, "test-key")
         self.assertNotIn("test-key", path + body)

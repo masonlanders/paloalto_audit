@@ -1,4 +1,4 @@
-"""Numbers every item and groups the work so each screen is visited once."""
+"""Numbers every item by severity and groups the fixes so each screen is visited once."""
 import re
 
 ORDER = ["critical", "high", "medium", "low", "info"]
@@ -65,8 +65,8 @@ def step_for(check, severity):
 
 
 def build(findings, recommendations):
-    """Return (items, steps), most urgent first: steps by their most severe item, then items by severity.
-    Steps that tie keep the order of STEPS."""
+    """Return (items, steps). Items run from most to least severe and are numbered in that order. Steps run by their
+    most severe item, and steps that tie keep the order of STEPS."""
     items = [dict(check=f["check"], severity=f["severity"], title=f["title"], where=f["where"], why=f["why"], action=f["fix"])
              for f in findings]
     items += [dict(check=r["check"], severity=r["severity"], title=r["title"], where=r["seen"], why=r["why"], action=r["how"])
@@ -77,6 +77,7 @@ def build(findings, recommendations):
         grouped.setdefault(step_for(item["check"], item["severity"]), []).append(item)
     keys = sorted(grouped, key=lambda k: (ORDER.index(grouped[k][0]["severity"]), k))
     items = [item for key in keys for item in grouped[key]]
+    items.sort(key=lambda i: ORDER.index(i["severity"]))  # items that tie stay in step order
     for number, item in enumerate(items, 1):
         item["id"] = "PAN-ID-%02d" % number
     exposed = {i["where"]: i["id"] for i in grouped.get(1, []) if ", rule '" in i["where"]}
@@ -90,21 +91,14 @@ def build(findings, recommendations):
                 by_rule.setdefault(rule.group(1), []).append(item)
         for item in members:
             item["step"] = number
-            item["plan"] = "Step %d." % number
+            notes = []
             same = next((v for v in by_rule.values() if any(i is item for i in v)), [])
-            same = [i["id"][7:] for i in same if i is not item]
+            same = [i["id"] for i in same if i is not item]
             if same:
-                item["plan"] += " Open this rule once and also fix %s." % ", ".join(same)
-            elif len(members) == 1:
-                item["plan"] += " The only item in this step."
-            elif key == 8:
-                item["plan"] += " Do this one on its own."
-            else:
-                item["plan"] += " Do %s %s %s together." % (
-                    members[0]["id"][7:], "and" if len(members) == 2 else "to", members[-1]["id"][7:])
+                notes.append("Same rule as %s, so fix them together." % " and ".join(same))
             if key != 1 and item["where"] in exposed:
-                item["plan"] += " Not needed if you delete the rule for %s in step %d." % (
-                    exposed[item["where"]], keys.index(1) + 1)
+                notes.append("Not needed if you delete the rule for %s in step %d." % (exposed[item["where"]], keys.index(1) + 1))
+            item["note"] = " ".join(notes)
         steps.append({"step": number, "title": title, "where": where, "how": how, "check": check,
                       "items": [i["id"] for i in members],
                       "by_rule": {name: [i["id"] for i in v] for name, v in by_rule.items() if len(v) > 1}})

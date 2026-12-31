@@ -44,7 +44,7 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 | `--licenses FILE` | Saved output of the CLI command `request license info`, to check licenses with an exported config. `--host` reads them itself |
 | `--json` | JSON output |
 | `--pdf FILE.pdf` | Also save a PDF report styled like the website |
-| `--csv FILE.csv` | Also save the Findings/Plan table as a spreadsheet that opens in Excel |
+| `--csv FILE.csv` | Also save the findings and fixes as a spreadsheet that opens in Excel |
 | `--pdf-light` | Light background in the PDF, better for printing |
 
 Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (suggestions don't count), `2` the audit could not run.
@@ -61,7 +61,8 @@ Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (s
   | D | 1 critical, or 4 or more high |
   | F | 2 or more critical |
 
-- **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, starting with the step that has the most severe item, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
+- **Findings:** every item from critical to low, with an ID, severity, why it matters and the step that fixes it. IDs run from `PAN-ID-01` in that order.
+- **Steps to fix:** the same IDs grouped into the fewest steps, starting with the step that has the most severe item. Each step says what to do and what to check afterwards.
 - **Known vulnerabilities:** each advisory that applies, why, and the build that fixes it.
 - **Already in place** and **Check by hand:** good practice found, and things a config file can't show.
 

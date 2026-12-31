@@ -281,12 +281,12 @@ class Plan(unittest.TestCase):
     def setUp(self):
         self.report = audit.audit(audit.parse_xml(SAMPLE))
 
-    def test_ids_run_in_working_order(self):
+    def test_ids_run_from_most_to_least_severe(self):
         items = self.report["items"]
         self.assertEqual([i["id"] for i in items], ["PAN-ID-%02d" % n for n in range(1, len(items) + 1)])
-        ranks = [(i["step"], audit.SEVERITIES.index(i["severity"])) for i in items]
+        ranks = [(audit.SEVERITIES.index(i["severity"]), i["step"]) for i in items]
         self.assertEqual(ranks, sorted(ranks))
-        self.assertTrue(all(i["action"] and i["plan"] for i in items))
+        self.assertTrue(all(i["action"] and i["step"] for i in items))
 
     def test_spreadsheet(self):
         self.report["items"][0]["where"] = "=1+1"
@@ -317,12 +317,13 @@ class Plan(unittest.TestCase):
             return dict(check=check, severity=severity, title=check, where="x", why="", fix="")
         items, steps = audit.plan.build([finding("RULE-INBOUND", "high"), finding("RULE-LOG", "medium"),
                                          finding("VULN-OS", "critical"), finding("MGMT-HTTP", "high")], [])
-        self.assertEqual([i["severity"] for i in items], ["critical", "high", "high", "medium"])
+        self.assertEqual([(i["severity"], i["step"]) for i in items], [("critical", 1), ("high", 2), ("high", 3), ("medium", 4)])
         self.assertEqual([s["title"] for s in steps][:2], ["Upgrade PAN-OS", "Close what is open to the internet"])
         worst = {}
         for i in self.report["items"]:
             worst.setdefault(i["step"], audit.SEVERITIES.index(i["severity"]))
-        self.assertEqual(list(worst.values()), sorted(worst.values()))
+        ranks = [worst[n] for n in sorted(worst)]
+        self.assertEqual(ranks, sorted(ranks))
 
     def test_every_item_is_in_exactly_one_step(self):
         planned = [i for step in self.report["plan"] for i in step["items"]]
@@ -336,7 +337,8 @@ class Plan(unittest.TestCase):
 
     def test_items_solved_by_deleting_a_rule_say_so(self):
         item = next(i for i in self.report["items"] if i["check"] == "RULE-PROFILES" and "Remote desktop" in i["where"])
-        self.assertIn("Not needed if you delete the rule for PAN-ID-02", item["plan"])
+        exposed = next(i for i in self.report["items"] if i["check"] == "RULE-REMOTE")
+        self.assertIn("Not needed if you delete the rule for %s in step 1" % exposed["id"], item["note"])
 
     def test_fixes_to_one_rule_are_grouped(self):
         rules = {name: ids for step in self.report["plan"] for name, ids in step["by_rule"].items()}

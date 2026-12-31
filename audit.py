@@ -493,16 +493,21 @@ def print_report(report):
     for note in report["notes"]:
         print("NOTE: " + note)
     print("Findings: " + ", ".join("%d %s" % (sum(i["severity"] == s for i in report["items"]), s) for s in SEVERITIES) + "\n")
-    print("FINDINGS/PLAN\n" + BEFORE + "\n")
+    print("FINDINGS (most serious first)\n")
+    for i in report["items"]:
+        label = i["severity"].upper()
+        if use_color:
+            label = "\033[%sm%s\033[0m" % (colors[i["severity"]], label)
+        print("%s [%s] %s\n  Where:  %s\n  Why:    %s\n  Fix in: Step %d\n" % (
+            i["id"], label, clean(i["title"]), clean(i["where"]), i["why"], i["step"]))
+    if report["plan"]:
+        print("STEPS TO FIX\n" + BEFORE + "\n")
     for step in report["plan"]:
-        print("=== Step %d: %s ===\nWhere: %s\nHow:   %s\nThen:  %s\n" % (
-            step["step"], step["title"], step["where"], step["how"], step["check"]))
+        print("=== Step %d: %s ===\nWhere: %s\nHow:   %s\n" % (step["step"], step["title"], step["where"], step["how"]))
         for i in (i for i in report["items"] if i["step"] == step["step"]):
-            label = i["severity"].upper()
-            if use_color:
-                label = "\033[%sm%s\033[0m" % (colors[i["severity"]], label)
-            print("%s [%s] %s\n  Where:  %s\n  Why:    %s\n  Action: %s\n  Plan:   %s\n" % (
-                i["id"], label, clean(i["title"]), clean(i["where"]), i["why"], i["action"], i["plan"]))
+            named = " (%s)" % clean(i["where"]) if "'" in i["where"] else ""  # say which rule or profile
+            print("  %s %s%s\n    %s" % (i["id"], clean(i["title"]), named, " ".join(filter(None, (i["action"], i["note"])))))
+        print("\nThen:  %s\n" % step["check"])
     if report["vulnerabilities"]:
         known = report["vulnerabilities"]
         print("KNOWN VULNERABILITIES (%d advisories compared, data from %s)\n" % (known["compared"], known["data_date"]))
@@ -522,17 +527,17 @@ def shorten(text, limit=300):
 
 
 def csv_report(report):
-    """The Findings/Plan table for Excel or another spreadsheet."""
+    """The findings and their fixes, one row each, for Excel or another spreadsheet."""
     def cell(value):
         # A name starting with one of these would run as a formula when the file is opened.
         return "'" + value if value[:1] in ("=", "+", "-", "@") else value
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["ID", "Severity", "Finding", "Where", "Why", "Action to resolve", "Plan", "Step", "Done"])
+    writer.writerow(["ID", "Severity", "Finding", "Where", "Why", "Action to resolve", "Step", "Note", "Done"])
     names = {step["step"]: "%d. %s" % (step["step"], step["title"]) for step in report["plan"]}
     for i in report["items"]:
         writer.writerow([cell(v) for v in (i["id"], i["severity"].capitalize(), i["title"], i["where"], i["why"], i["action"],
-                                           i["plan"], names[i["step"]], "")])
+                                           names[i["step"]], i["note"], "")])
     return out.getvalue().encode("utf-8-sig")  # the marker tells Excel the text is UTF-8
 
 
@@ -571,14 +576,20 @@ def pdf_report(report, light=False):
     colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
     items = report["items"]
     grade_color = {"A": "green", "B": "green", "C": "yellow", "D": "orange", "F": "red"}[report["grade"]]
+    def severity(i):
+        return [(i["severity"].capitalize(), "ink" if light else colors[i["severity"]], False)]
+    findings = {"columns": [("ID", 62), ("Severity", 54), ("Finding", 178), ("Why it matters", 180), ("Fix in", 50)],
+                "rows": [[[(i["id"], "ink", True)], severity(i), [(i["title"], "ink", True), (shorten(i["where"]), "ink3", False)],
+                          [(i["why"], "ink2", False)], [("Step %d" % i["step"], "ink", False)]] for i in items]}
     rows = []
     for step in report["plan"]:
         rows.append({"title": "Step %d: %s" % (step["step"], step["title"]),
                      "lines": ["Where: " + step["where"], "How: " + step["how"], "Then: " + step["check"]]})
-        rows += [[[(i["id"], "ink", True)], [(i["severity"].capitalize(), "ink" if light else colors[i["severity"]], False)],
-                  [(i["title"], "ink", True), (shorten(i["where"]), "ink3", False), (i["why"], "ink2", False)],
-                  [(i["action"], "ink2", False)], [(i["plan"], "ink2", False)]] for i in items if i["step"] == step["step"]]
-    table = {"columns": [("ID", 62), ("Severity", 54), ("Finding", 158), ("Action to resolve", 150), ("Plan", 100)], "rows": rows}
+        rows += [[[(i["id"], "ink", True)], severity(i),
+                  [(i["title"], "ink", True)] + ([(shorten(i["where"]), "ink3", False)] if "'" in i["where"] else []),
+                  [(i["action"], "ink2", False)] + ([(i["note"], "ink3", False)] if i["note"] else [])]
+                 for i in items if i["step"] == step["step"]]
+    fixes = {"columns": [("Fixes", 62), ("Severity", 54), ("Finding", 158), ("What to do", 250)], "rows": rows}
     return report_pdf.build(
         app="PAN-OS Config Audit", icon="audit", title="Security audit report",
         grade=(report["grade"], grade_color, report["grade_reason"]),
@@ -588,7 +599,8 @@ def pdf_report(report, light=False):
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
         tiles=[(s.capitalize(), sum(i["severity"] == s for i in items), colors[s]) for s in SEVERITIES],
         notes=report["notes"] + [" ".join(CLOSING)],
-        sections=[("Findings/Plan", "Work from top to bottom. " + BEFORE + " How the grade works: " + plan.GRADES, [table] if items else []),
+        sections=[("Findings", "Most serious first. How the grade works: " + plan.GRADES, [findings] if items else []),
+                  ("Steps to fix", "Each step groups the findings you can fix in one visit. Work from top to bottom. " + BEFORE, [fixes] if items else []),
                   vulnerability_section(report["vulnerabilities"], colors, light),
                   ("Already in place", "", report["in_place"]),
                   ("Check by hand", "A config file can't show these.", report["manual_checks"], True)], light=light)

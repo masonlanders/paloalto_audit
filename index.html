@@ -35,7 +35,7 @@
     <ol class="steps" aria-label="How it works"><li class="card"><span class="step-n">1</span><h3>Get the config</h3><p>Export it as a file, or let the script read it with a read-only account.</p></li><li class="card"><span class="step-n">2</span><h3>Run the script</h3><p>One command. There is nothing to install beyond Python.</p></li><li class="card"><span class="step-n">3</span><h3>Fix what it finds</h3><p>Each finding says where it is, why it matters and what to change.</p></li></ol>
     <section class="card block" id="start"><h2>Try it on the sample first</h2><p>The repo includes a made-up firewall config with deliberate mistakes, so you can see the output without touching your own.</p><pre tabindex="0"><code>git clone https://github.com/masonlanders/paloalto_audit.git
 cd paloalto_audit
-python3 audit.py sample/config.xml</code></pre><p>The first part of the result:</p><pre tabindex="0"><code>Firewall: demo-fw   PAN-OS: 11.1.4   Active rules: 4
+python3 audit.py sample/config.xml</code></pre><p>The first part of the result:</p><pre class="output" tabindex="0"><code>Firewall: demo-fw   PAN-OS: 11.1.4   Active rules: 4
 Internet zones: ISP
 Findings: 1 critical, 4 high, 6 medium, 4 low, 0 info
 
@@ -56,5 +56,6 @@ Findings: 1 critical, 4 high, 6 medium, 4 low, 0 info
       <a href="https://paloredteam.masonlanders.com/" target="_blank" rel="noopener noreferrer">PAN-OS Red Team Check ↗</a><a href="https://paloalto.masonlanders.com/" target="_blank" rel="noopener noreferrer">PAN-OS Advisory Check ↗</a>
     </nav>
   </div></footer>
+  <script src="js/copy.js?v=__BUILD__"></script>
 </body>
 </html>

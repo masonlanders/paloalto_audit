@@ -5,28 +5,28 @@ ORDER = ["critical", "high", "medium", "low", "info"]
 # (title, where, how, check afterwards)
 STEPS = {
     1: ("Close what is open to the internet", "Policies > Security, Policies > NAT and Network > Interfaces",
-        "Do this first and commit it on its own. It removes the biggest risk with the fewest changes.",
+        "Commit this on its own. It removes a lot of risk with few changes.",
         "From a phone on mobile data, confirm these no longer open."),
     2: ("Upgrade PAN-OS", "Device > Software",
         "Export the config and read the release notes first. The firewall reboots, so pick a time when nobody needs the internet.",
         "Confirm the new version on the Dashboard, then check internet access and VPNs."),
     3: ("Sort out licenses and updates", "Device > Licenses and Device > Dynamic Updates",
-        "Do this before touching security profiles, because they depend on it.",
+        "Security profiles rely on these, so confirm they work before you count on a profile.",
         "Click Check Now in Dynamic Updates and confirm the newest version installs."),
     4: ("Lock down admin access and device settings", "Device tab",
         "Make all of these changes in one visit, then commit once. Add your own address before you limit who can connect.",
         "Stay signed in, and confirm you can sign in from a second browser before you close the first."),
     5: ("Build the protection profiles", "Objects tab and Network > Network Profiles",
-        "Finish the profiles before editing rules, so each rule needs only one edit.",
+        "Build all of these in one visit. If you already put built-in profiles on your rules, swap these in afterwards.",
         "Commit, then watch the Threat log for a few days for anything blocked by mistake."),
     6: ("Edit the security rules in one pass", "Policies > Security",
-        "Open each rule once and fix everything listed for it, then commit once.",
+        "Open each rule once and fix everything listed for it, then commit once. If you haven't built your own profiles yet, use the built-in ones for now.",
         "Use the internet normally for a day, and look in the Traffic log for anything newly denied."),
     7: ("Change network and VPN settings", "Network tab",
         "Pick a quiet time, because these can briefly drop connections.",
         "Confirm every network and VPN tunnel is back up."),
     8: ("Bigger projects and cleanup", "Various",
-        "None of these are urgent. Take them one at a time once the steps above are stable.",
+        "These take longer. Take them one at a time, and let each one settle before the next.",
         "Export the config, run the audit again, and compare."),
 }
 PREFIXES = [  # first match wins
@@ -48,7 +48,8 @@ def step_for(check, severity):
 
 
 def build(findings, recommendations):
-    """Return (items, steps), both in the order to work through them. Within a step, the most severe come first."""
+    """Return (items, steps), most urgent first: steps by their most severe item, then items by severity.
+    Steps that tie keep the order of STEPS."""
     items = [dict(check=f["check"], severity=f["severity"], title=f["title"], where=f["where"], why=f["why"], action=f["fix"])
              for f in findings]
     items += [dict(check=r["check"], severity=r["severity"], title=r["title"], where=r["seen"], why=r["why"], action=r["how"])
@@ -57,12 +58,13 @@ def build(findings, recommendations):
     grouped = {}
     for item in items:
         grouped.setdefault(step_for(item["check"], item["severity"]), []).append(item)
-    items = [item for key in sorted(grouped) for item in grouped[key]]
+    keys = sorted(grouped, key=lambda k: (ORDER.index(grouped[k][0]["severity"]), k))
+    items = [item for key in keys for item in grouped[key]]
     for number, item in enumerate(items, 1):
         item["id"] = "PAN-ID-%02d" % number
     exposed = {i["where"]: i["id"] for i in grouped.get(1, []) if ", rule '" in i["where"]}
     steps = []
-    for number, key in enumerate(sorted(grouped), 1):
+    for number, key in enumerate(keys, 1):
         title, where, how, check = STEPS[key]
         members, by_rule = grouped[key], {}
         for item in members:
@@ -84,7 +86,8 @@ def build(findings, recommendations):
                 item["plan"] += " Do %s %s %s together." % (
                     members[0]["id"][7:], "and" if len(members) == 2 else "to", members[-1]["id"][7:])
             if key != 1 and item["where"] in exposed:
-                item["plan"] += " Already solved if you delete the rule for %s in step 1." % exposed[item["where"]]
+                item["plan"] += " Not needed if you delete the rule for %s in step %d." % (
+                    exposed[item["where"]], keys.index(1) + 1)
         steps.append({"step": number, "title": title, "where": where, "how": how, "check": check,
                       "items": [i["id"] for i in members],
                       "by_rule": {name: [i["id"] for i in v] for name, v in by_rule.items() if len(v) > 1}})

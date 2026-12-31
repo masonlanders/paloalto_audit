@@ -51,7 +51,7 @@ Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (s
 
 ## What's in the report
 
-- **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, in the order to do them, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
+- **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, starting with the step that has the most severe item, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
 - **Known vulnerabilities:** each advisory that applies, why, and the build that fixes it.
 - **Already in place** and **Check by hand:** good practice found, and things a config file can't show.
 
@@ -59,6 +59,8 @@ IDs are numbered fresh on each run, so finish working from one report before you
 
 ## Use it safely
 
+- **You don't have to take our word for it.** [All of the code is public](https://github.com/masonlanders/paloalto_audit), so you can read exactly what it does before you run it. It's plain Python with nothing else to install.
+- **Not sure about running an audit tool? Run it offline.** Copy the repo and your config file to a virtual machine, turn off its internet access, and run the audit there. See [Run it offline](#run-it-offline).
 - **Audit only firewalls you own** or have written permission to review.
 - **Treat the config file like a password.** It holds password hashes, keys and your network layout. Don't email it, upload it or commit it to Git, and delete it when you're done.
 - **Use a separate read-only admin account.** It can still read the whole config, so delete the account or change its password when you finish. Never use your main admin login.
@@ -66,6 +68,24 @@ IDs are numbered fresh on each run, so finish working from one report before you
 - **Check the certificate fingerprint** over a connection you trust before using `--fingerprint`. That is what stops someone in the middle from collecting your key.
 - **Reports are sensitive too.** They list your weak spots. Remove names before posting one in an issue.
 - **Back up before fixing anything.** Save a named config snapshot, change one thing at a time, and use a commit description. Be careful with management access: you can lock yourself out.
+
+## Run it offline
+
+While the VM is still online, download the tool and the vulnerability list:
+
+```sh
+git clone https://github.com/masonlanders/paloalto_audit.git
+git clone https://github.com/masonlanders/paloalto_vuln.git
+```
+
+Copy your config file into the `paloalto_audit` folder and turn off the VM's network. Then run the audit:
+
+```sh
+cd paloalto_audit
+python3 audit.py running-config.xml --vuln-data ../paloalto_vuln/data --pdf report.pdf
+```
+
+Delete the VM, or at least the config file, when you're done.
 
 ## Limits
 

@@ -295,6 +295,18 @@ class Plan(unittest.TestCase):
         self.assertEqual(rows[0][:2], ["ID", "Severity"])
         self.assertEqual(rows[1][3], "'=1+1")
 
+    def test_steps_run_from_most_to_least_severe(self):
+        def finding(check, severity):
+            return dict(check=check, severity=severity, title=check, where="x", why="", fix="")
+        items, steps = audit.plan.build([finding("RULE-INBOUND", "high"), finding("RULE-LOG", "medium"),
+                                         finding("VULN-OS", "critical"), finding("MGMT-HTTP", "high")], [])
+        self.assertEqual([i["severity"] for i in items], ["critical", "high", "high", "medium"])
+        self.assertEqual([s["title"] for s in steps][:2], ["Upgrade PAN-OS", "Close what is open to the internet"])
+        worst = {}
+        for i in self.report["items"]:
+            worst.setdefault(i["step"], audit.SEVERITIES.index(i["severity"]))
+        self.assertEqual(list(worst.values()), sorted(worst.values()))
+
     def test_every_item_is_in_exactly_one_step(self):
         planned = [i for step in self.report["plan"] for i in step["items"]]
         self.assertEqual(sorted(planned), [i["id"] for i in self.report["items"]])
@@ -307,7 +319,7 @@ class Plan(unittest.TestCase):
 
     def test_items_solved_by_deleting_a_rule_say_so(self):
         item = next(i for i in self.report["items"] if i["check"] == "RULE-PROFILES" and "Remote desktop" in i["where"])
-        self.assertIn("Already solved if you delete the rule for PAN-ID-02", item["plan"])
+        self.assertIn("Not needed if you delete the rule for PAN-ID-02", item["plan"])
 
     def test_fixes_to_one_rule_are_grouped(self):
         rules = {name: ids for step in self.report["plan"] for name, ids in step["by_rule"].items()}

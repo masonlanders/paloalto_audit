@@ -204,3 +204,5 @@ td code { white-space: nowrap; }
 .sample:hover img { border-color: var(--brand); }
 .landing-grid > :last-child:nth-child(odd) { grid-column: 1 / -1; }
 .brand .fine { stroke-width: 2; stroke-linejoin: round; }
+.offline { margin-top: 14px; }
+.offline h3 { margin-top: 0; }

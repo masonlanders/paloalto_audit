@@ -37,7 +37,7 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 | Option | Use |
 |---|---|
 | `--internet-zone ZONE` | Name the internet-facing zone if it isn't detected (repeatable) |
-| `--vulns` | Check known vulnerabilities. Downloads the public advisory list from [PAN-OS Advisory Check](https://paloalto.masonlanders.com) and compares it on your computer |
+| `--offline` | Skip the vulnerability check. Without it, the script downloads the public advisory list from [PAN-OS Advisory Check](https://paloalto.masonlanders.com) and compares it on your computer. Nothing about your firewall is sent |
 | `--panos VERSION` | Exact version from the Dashboard, such as `11.1.4-h7`. An exported config may leave out the hotfix |
 | `--model MODEL` | Firewall model, such as `PA-440`, for advisories that affect only some models |
 | `--vuln-data FOLDER` | Use a local copy of the advisory data (the `data` folder of [paloalto_vuln](https://github.com/masonlanders/paloalto_vuln)) |
@@ -52,7 +52,7 @@ Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (s
 ## What's in the report
 
 - **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, in the order to do them, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
-- **Known vulnerabilities (with `--vulns`):** each advisory that applies, why, and the build that fixes it.
+- **Known vulnerabilities:** each advisory that applies, why, and the build that fixes it.
 - **Already in place** and **Check by hand:** good practice found, and things a config file can't show.
 
 IDs are numbered fresh on each run, so finish working from one report before you create the next.

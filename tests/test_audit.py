@@ -258,6 +258,17 @@ class Vulnerabilities(unittest.TestCase):
         exact = audit.audit(audit.parse_xml(SAMPLE), advisories=({"advisories": [self.advisory()]}, []), version="11.1.4-h9")
         self.assertEqual(exact["vulnerabilities"]["items"], [])
 
+    def test_admin_page_issues_say_who_can_reach_it(self):
+        adv = self.advisory(title="PAN-OS: Bypass in the Management Web Interface", configuration="Risk is highest if exposed.")
+        for reach in vulns.REACH:
+            known = vulns.check({"advisories": [adv]}, [], "11.1.4", "", {}, audit.Findings(), reach=reach)
+            self.assertEqual(known["items"][0]["reason"], vulns.REACH[reach])
+
+    def test_skipping_the_check_is_obvious(self):
+        report = audit.audit(audit.parse_xml(SAMPLE))
+        self.assertIn("NOT CHECKED", report["notes"][0])
+        self.assertEqual(audit.vulnerability_count(report["vulnerabilities"]), "Not checked")
+
     def test_settings_come_from_the_config(self):
         root = audit.parse_xml(SAMPLE)
         answers = vulns.answers_from(root, root.find("devices/entry"), set(), False)
@@ -336,7 +347,7 @@ class Pdf(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             path = os.path.join(folder, "r.pdf")
             sample = os.path.join(ROOT, "sample", "config.xml")
-            command = [sys.executable, os.path.join(ROOT, "audit.py"), sample, "--json", "--pdf"]
+            command = [sys.executable, os.path.join(ROOT, "audit.py"), sample, "--offline", "--json", "--pdf"]
             done = subprocess.run(command + [path], capture_output=True)
             self.assertEqual(done.returncode, 1)
             json.loads(done.stdout)

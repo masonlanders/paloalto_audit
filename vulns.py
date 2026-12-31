@@ -219,6 +219,17 @@ def panorama_only(adv):
     return result == "panorama"
 
 
+REACH = {
+    "internet": "Attacks the admin page, which this config opens to the internet. Close that today.",
+    "open": "Attacks the admin page, which any address that can reach the management port can open. Limit it to your admin devices.",
+    "limited": "Attacks the admin page. This config limits it to listed addresses, which lowers the risk but doesn't fix it.",
+}
+
+
+def management_issue(adv):
+    return bool(re.search(r"management (web )?interface", (adv.get("title") or "") + " " + (adv.get("problem") or "")[:600], re.I))
+
+
 def signature(adv):
     """Threat Prevention signatures that block the attack, when the advisory lists them."""
     text = adv.get("workaround") or ""
@@ -345,8 +356,9 @@ def answers_from(root, device, used, managed):
 
 # ---------- the check ----------
 
-def check(data, releases, version, model, answers, out, today=None):
-    """Compare every advisory, add findings, and return a summary for the report."""
+def check(data, releases, version, model, answers, out, today=None, reach=None):
+    """Compare every advisory, add findings, and return a summary for the report.
+    reach: who can open the admin page, "internet", "open" (any inside address) or "limited" (listed addresses)."""
     v = parse(version)
     if not v:
         raise ValueError("'%s' is not a full PAN-OS version such as 11.1.4-h7" % version)
@@ -368,6 +380,8 @@ def check(data, releases, version, model, answers, out, today=None):
                 builds[build] = True
         fix = next((b for b in later if b[0][:3] == v[:3]), later[0] if later else None)
         score = adv.get("threatScore") if adv.get("threatScore") is not None else adv.get("baseScore")
+        if reach and management_issue(adv):
+            result["reason"] = ("" if result["reason"].startswith("Depends on settings") else result["reason"] + " ") + REACH[reach]
         items.append({"id": adv["id"], "title": re.sub(r"^PAN-OS:\s*", "", (adv.get("title") or "").strip()),
                       "severity": SEVERITY.get(adv.get("severity"), "info"), "score": score, "published": (adv.get("published") or "")[:10],
                       "status": "affected" if result["status"] == "affected" else "check", "reason": result["reason"],

@@ -4,8 +4,7 @@ Findings in audit.py are mistakes. These are suggestions, each based on somethin
 """
 import licensing
 
-FIRST, WORTH, OPTIONAL = "do first", "worth doing", "optional"
-PRIORITIES = [FIRST, WORTH, OPTIONAL]
+FIRST, WORTH, OPTIONAL = "high", "medium", "low"
 PROFILE_TYPES = {"virus": "Antivirus", "spyware": "Anti-Spyware", "vulnerability": "Vulnerability Protection",
                  "url-filtering": "URL Filtering", "file-blocking": "File Blocking", "wildfire-analysis": "WildFire Analysis"}
 BAD_URLS = ["malware", "phishing", "command-and-control", "ransomware", "grayware"]
@@ -38,7 +37,7 @@ def recommend(root, device, internet, rules, out, licenses=None):
     recs, good = [], []
 
     def add(code, priority, area, title, seen, why, how):
-        recs.append({"id": code, "priority": priority, "area": area, "title": title, "seen": seen, "why": why, "how": how})
+        recs.append({"check": code, "severity": priority, "area": area, "title": title, "seen": seen, "why": why, "how": how})
 
     system = device.find("deviceconfig/system")
     management = device.find("deviceconfig/setting/management")
@@ -222,7 +221,7 @@ def recommend(root, device, internet, rules, out, licenses=None):
         if value(profile, "discard-ip-spoof") != "yes":
             weak.append("spoofed address drops")
         if weak:
-            add("ZONE-TUNE-" + name.upper().replace(" ", "-"), WORTH, "Network", "Strengthen zone protection on '%s'" % name, "Not turned on in its profile: %s." % ", ".join(weak),
+            add("ZONE-TUNE", WORTH, "Network", "Strengthen zone protection on '%s'" % name, "Not turned on in its profile: %s." % ", ".join(weak),
                 "The profile is attached, but these parts of it do nothing.",
                 "Network > Network Profiles > Zone Protection: turn them on. Start with alert, then block once the levels look right.")
         else:
@@ -287,5 +286,4 @@ def recommend(root, device, internet, rules, out, licenses=None):
             add("OBJECTS-UNUSED", OPTIONAL, "Upkeep", "Remove unused address objects", "%d not used anywhere: %s." % (len(unused), some(unused)),
                 "Leftovers make it easier to pick the wrong object in a rule.", "Objects > Addresses: delete the ones you don't need.")
 
-    recs.sort(key=lambda r: PRIORITIES.index(r["priority"]))
     return recs, good

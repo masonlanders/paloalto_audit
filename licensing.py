@@ -74,7 +74,7 @@ def check(licenses, used, dns_used, out, add, good, today=None):
             if key in active and not in_use:
                 how = ("In your Anti-Spyware profile, open DNS Policies and set the DNS Security categories to sinkhole."
                        if key == "DNS" else "Add the matching profile to the security profile group used by your allow rules.")
-                add("LICENSE-UNUSED-" + key, "do first", "Licensing", "Use the %s subscription you already have" % label,
+                add("LICENSE-UNUSED-" + key, "high", "Licensing", "Use the %s subscription you already have" % label,
                     "The license is active, but no rule uses it.", "You are paying for protection that isn't doing anything.", how)
             if types and in_use and key not in active and key not in lapsed:
                 out.add("medium", "LICENSE-MISSING-" + key, "Profiles in use without a %s license" % label, WHERE,

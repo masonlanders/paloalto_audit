@@ -1,0 +1,81 @@
+"""Numbers every item and groups the work so each screen is visited once."""
+import re
+
+ORDER = ["critical", "high", "medium", "low", "info"]
+# (title, where, how, check afterwards)
+STEPS = {
+    1: ("Close what is open to the internet", "Policies > Security, Policies > NAT and Network > Interfaces",
+        "Do this first and commit it on its own. It removes the biggest risk with the fewest changes.",
+        "From a phone on mobile data, confirm these no longer open."),
+    2: ("Sort out licenses and updates", "Device > Licenses and Device > Dynamic Updates",
+        "Do this before touching security profiles, because they depend on it.",
+        "Click Check Now in Dynamic Updates and confirm the newest version installs."),
+    3: ("Lock down admin access and device settings", "Device tab",
+        "Make all of these changes in one visit, then commit once. Add your own address before you limit who can connect.",
+        "Stay signed in, and confirm you can sign in from a second browser before you close the first."),
+    4: ("Build the protection profiles", "Objects tab and Network > Network Profiles",
+        "Finish the profiles before editing rules, so each rule needs only one edit.",
+        "Commit, then watch the Threat log for a few days for anything blocked by mistake."),
+    5: ("Edit the security rules in one pass", "Policies > Security",
+        "Open each rule once and fix everything listed for it, then commit once.",
+        "Use the internet normally for a day, and look in the Traffic log for anything newly denied."),
+    6: ("Change network and VPN settings", "Network tab",
+        "Pick a quiet time, because these can briefly drop connections.",
+        "Confirm every network and VPN tunnel is back up."),
+    7: ("Bigger projects and cleanup", "Various",
+        "None of these are urgent. Take them one at a time once the steps above are stable.",
+        "Export the config, run the audit again, and compare."),
+}
+PREFIXES = [  # first match wins
+    (1, ("MGMT-INTERNET", "RULE-INBOUND", "RULE-REMOTE", "DEFAULT-ALLOW", "NAT-PUBLISHED")),
+    (7, ("RULE-DISABLED", "OBJECTS-", "DECRYPT-", "ZONE-SPLIT", "RULE-DESCRIBE")),
+    (4, ("LICENSE-UNUSED", "PROFILE-", "DNS-", "URL-", "LOG-DEFAULT", "ZONE-PROTECT", "ZONE-TUNE")),
+    (2, ("LICENSE-", "UPDATE-")),
+    (3, ("MGMT-", "ADMIN-", "SYSTEM-", "ALERT-", "TLS-")),
+    (5, ("RULE-", "DEFAULT-", "BLOCK-", "LISTS-")),
+    (6, ("ZONE-", "VPN-")),
+]
+
+
+def step_for(check, severity):
+    if check == "RULE-ANY" and severity == "critical":
+        return 1
+    return next((step for step, starts in PREFIXES if check.startswith(starts)), 7)
+
+
+def build(findings, recommendations):
+    """Return (items, steps). Items are numbered most severe first. Steps are in the order to do them."""
+    items = [dict(check=f["check"], severity=f["severity"], title=f["title"], where=f["where"], why=f["why"], action=f["fix"])
+             for f in findings]
+    items += [dict(check=r["check"], severity=r["severity"], title=r["title"], where=r["seen"], why=r["why"], action=r["how"])
+              for r in recommendations]
+    items.sort(key=lambda i: ORDER.index(i["severity"]))
+    grouped = {}
+    for number, item in enumerate(items, 1):
+        item["id"] = "PAN-ID-%02d" % number
+        grouped.setdefault(step_for(item["check"], item["severity"]), []).append(item)
+    exposed = {i["where"]: i["id"] for i in grouped.get(1, []) if ", rule '" in i["where"]}
+    steps = []
+    for number, key in enumerate(sorted(grouped), 1):
+        title, where, how, check = STEPS[key]
+        members, by_rule = grouped[key], {}
+        for item in members:
+            rule = re.search(r"rule '(.*)'$", item["where"])
+            if rule:
+                by_rule.setdefault(rule.group(1), []).append(item)
+        for item in members:
+            others = [i["id"][7:] for i in members if i is not item]
+            item["step"] = number
+            item["plan"] = "Step %d: %s." % (number, title[0].lower() + title[1:])
+            same = next((v for v in by_rule.values() if any(i is item for i in v)), [])
+            same = [i["id"][7:] for i in same if i is not item]
+            if same:
+                item["plan"] += " Open this rule once and also fix %s." % ", ".join(same)
+            elif others:
+                item["plan"] += " Do together with %s." % ", ".join(others)
+            if key != 1 and item["where"] in exposed:
+                item["plan"] += " Already solved if you delete the rule for %s in step 1." % exposed[item["where"]]
+        steps.append({"step": number, "title": title, "where": where, "how": how, "check": check,
+                      "items": [i["id"] for i in members],
+                      "by_rule": {name: [i["id"] for i in v] for name, v in by_rule.items() if len(v) > 1}})
+    return items, steps

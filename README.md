@@ -42,17 +42,16 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 | `--pdf FILE.pdf` | Also save a PDF report styled like the website |
 | `--pdf-light` | Light background in the PDF, better for printing |
 
-Exit code: `0` nothing critical or high, `1` critical or high findings, `2` the audit could not run.
+Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (suggestions don't count), `2` the audit could not run.
 
 ## What's in the report
 
-Every item has an ID, such as `ADMIN-MFA` or `RULE-LOG-2CC`, that stays the same between runs unless the rule or zone is renamed.
+- **Plan:** the fewest steps, in order. Each step lists the items to fix together and what to check afterwards.
+- **Action items:** a table with an ID, severity, action and plan for each item. IDs run from `PAN-ID-01`, most severe first.
+- **Details:** where each item was found and why it matters.
+- **Already in place** and **Check by hand:** good practice found, and things a config file can't show.
 
-- **Action plan (PDF):** a checklist of everything below, most urgent first.
-- **Findings:** mistakes in rules and settings, plus license problems, by severity.
-- **Recommendations:** hardening steps and features to consider, marked *do first*, *worth doing* or *optional*. They don't affect the exit code.
-- **Already in place:** good practice found in the config.
-- **Check by hand:** things a config file can't show, such as licenses and the master key.
+IDs are numbered fresh on each run, so finish working from one report before you create the next.
 
 ## Use it safely
 
@@ -76,6 +75,6 @@ It looks for common mistakes and can't prove a firewall is secure. It looks at o
 python3 -m unittest discover -s tests
 ```
 
-Rule and setting checks are in `audit.py`, and recommendations are in `hardening.py`, and license checks are in `licensing.py`. When adding one, add a mistake to `sample/config.xml` or a test for it. Never commit a real config.
+Rule and setting checks are in `audit.py`, and recommendations are in `hardening.py`, license checks are in `licensing.py`, and the numbering and steps are in `plan.py`. Give each new check a step in `plan.py`. When adding one, add a mistake to `sample/config.xml` or a test for it. Never commit a real config.
 
 MIT license.

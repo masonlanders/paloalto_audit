@@ -20,16 +20,17 @@ import ssl
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
-import zlib
 from datetime import datetime
 
 import hardening
 import licensing
+import plan
 import report_pdf
 
+BEFORE = "Before you start, save a named configuration snapshot (Device > Setup > Operations) so you can go back."
 CLOSING = ["These checks cover common mistakes, not everything. A short list does not prove the firewall is secure.",
            "Check the PAN-OS version for known vulnerabilities: https://paloalto.masonlanders.com"]
-SEVERITIES = ["critical", "high", "medium", "low", "info"]
+SEVERITIES = plan.ORDER
 INTERNET_NAME = re.compile(r"untrust|outside|internet|external|(^|[-_ ])wan([-_ ]|\d|$)", re.I)
 RISKY_APPS = {
     "ms-rdp", "ssh", "telnet", "ftp", "tftp", "vnc", "ms-ds-smb", "ms-ds-smbv1", "ms-ds-smbv2",
@@ -109,14 +110,8 @@ class Rule:
 
 
 class Findings(list):
-    def add(self, severity, check, title, where, why, fix, key=None):
-        """The ID stays the same between runs, so it can be tracked. key: use when "where" is a list that can change."""
-        # Checks that can hit several rules or zones get a short code made from the place they were found.
-        single = where.startswith("Device > ")
-        item_id = check if single else "%s-%03X" % (check, zlib.crc32((key or where).encode()) & 0xFFF)
-        while any(f["id"] == item_id for f in self):
-            item_id += "X"
-        self.append({"id": item_id, "severity": severity, "check": check, "title": title, "where": where, "why": why, "fix": fix})
+    def add(self, severity, check, title, where, why, fix):
+        self.append({"severity": severity, "check": check, "title": title, "where": where, "why": why, "fix": fix})
 
 
 def is_any(values):
@@ -256,11 +251,11 @@ def check_vsys(vsys, internet, out):
         out.add("low", "RULE-FORWARD", "%d rule(s) don't forward logs" % len(unforwarded),
                 "%s: %s" % (name, ", ".join(unforwarded)),
                 "Logs exist only on the firewall. They roll over when storage fills and could be lost with the device.",
-                "Attach a log forwarding profile that sends to syslog, Panorama or a cloud logging service.", key=name)
+                "Attach a log forwarding profile that sends to syslog, Panorama or a cloud logging service.")
     disabled = [r.name for r in rules if r.disabled]
     if disabled:
         out.add("info", "RULE-DISABLED", "%d disabled rule(s)" % len(disabled), "%s: %s" % (name, ", ".join(disabled)),
-                "Disabled rules do nothing, but one click brings them back.", "Delete the ones you no longer need.", key=name)
+                "Disabled rules do nothing, but one click brings them back.", "Delete the ones you no longer need.")
 
     default = vsys.find("rulebase/default-security-rules/rules/entry[@name='interzone-default']")
     if default is not None and text(default, "action") == "allow":
@@ -373,12 +368,12 @@ def audit(root, internet_zones=None, licenses=None, system_info=None):
         notes.append("Licenses were not checked, because a config file doesn't include them. Add --licenses to check them.")
     check_content_age(system_info, out)
     manual = [m for m in hardening.MANUAL_CHECKS if not (licenses and m[0] == "LICENSES")]
-    out.sort(key=lambda f: SEVERITIES.index(f["severity"]))
+    items, steps = plan.build(out, recommendations)
     return {
         "hostname": text(device, "deviceconfig/system/hostname", "unknown"),
         "version": clean(root.get("detail-version") or root.get("version")) or "unknown",
-        "internet_zones": sorted(internet), "active_rules": len(rules), "notes": notes, "findings": list(out),
-        "recommendations": recommendations, "in_place": in_place, "manual_checks": [{"id": "MANUAL-" + m[0], "text": m[1]} for m in manual],
+        "internet_zones": sorted(internet), "active_rules": len(rules), "notes": notes, "items": items, "plan": steps,
+        "serious_findings": sum(f["severity"] in ("critical", "high") for f in out), "in_place": in_place, "manual_checks": [m[1] for m in manual],
     }
 
 
@@ -389,14 +384,6 @@ def check_content_age(system_info, out):
         out.add("high", "UPDATE-OLD", "Threat content is %d days old" % age, "Device > Dynamic Updates",
                 "The firewall can't recognise attacks and applications added since %s." % released,
                 "Check the license and the update schedule, then install the latest Applications and Threats version.")
-
-
-def action_plan(report):
-    """Every item to act on, most urgent first: (id, priority, what)."""
-    order = ["critical", "high", "do first", "medium", "worth doing", "low", "optional", "info"]
-    rows = [(f["id"], f["severity"], "%s (%s)" % (f["title"], f["where"])) for f in report["findings"]] + [
-        (r["id"], r["priority"], r["title"]) for r in report["recommendations"]]
-    return sorted(rows, key=lambda row: order.index(row[1]))
 
 
 # ---------- live firewall ----------
@@ -475,51 +462,63 @@ def fetch_config(host, key, fingerprint):
 def print_report(report):
     colors = {"critical": "1;31", "high": "31", "medium": "33", "low": "36", "info": "2"}
     use_color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
-    counts = {s: sum(f["severity"] == s for f in report["findings"]) for s in SEVERITIES}
     print("Firewall: %(hostname)s   PAN-OS: %(version)s   Active rules: %(active_rules)d" % report)
     print("Internet zones: " + (", ".join(report["internet_zones"]) or "none recognised"))
     for note in report["notes"]:
         print("NOTE: " + note)
-    print("Findings: " + ", ".join("%d %s" % (counts[s], s) for s in SEVERITIES) + "\n")
-    for f in report["findings"]:
-        label = f["severity"].upper()
+    print("Action items: " + ", ".join("%d %s" % (sum(i["severity"] == s for i in report["items"]), s) for s in SEVERITIES) + "\n")
+    for i in report["items"]:
+        label = i["severity"].upper()
         if use_color:
-            label = "\033[%sm%s\033[0m" % (colors[f["severity"]], label)
-        print("[%s] %s: %s\n  Where:   %s\n  Why:     %s\n  Do this: %s\n" % (
-            label, f["id"], f["title"], f["where"], f["why"], f["fix"]))
-    print("RECOMMENDATIONS (hardening and features to consider)\n")
-    for r in report["recommendations"]:
-        print("[%s] %s: %s\n  Seen:    %s\n  Why:     %s\n  Do this: %s\n" % (
-            r["priority"].upper(), clean(r["id"]), clean(r["title"]), clean(r["seen"]), r["why"], r["how"]))
-    for heading, lines in (("ALREADY IN PLACE", report["in_place"]), ("CHECK BY HAND (a config file can't show these)",
-                           ["%(id)s: %(text)s" % m for m in report["manual_checks"]])):
+            label = "\033[%sm%s\033[0m" % (colors[i["severity"]], label)
+        print("%s [%s] %s\n  Where:  %s\n  Why:    %s\n  Action: %s\n  Plan:   %s\n" % (
+            i["id"], label, clean(i["title"]), clean(i["where"]), i["why"], i["action"], i["plan"]))
+    print("PLAN (fewest steps, in this order)\n" + BEFORE + "\n")
+    for step in report["plan"]:
+        print("Step %d: %s\n  Items: %s\n  Where: %s\n  How:   %s" % (
+            step["step"], step["title"], ", ".join(step["items"]), step["where"], step["how"]))
+        for name, ids in step["by_rule"].items():
+            print("         Rule '%s': %s" % (name, ", ".join(ids)))
+        print("  Then:  %s\n" % step["check"])
+    for heading, lines in (("ALREADY IN PLACE", report["in_place"]), ("CHECK BY HAND (a config file can't show these)", report["manual_checks"])):
         if lines:
             print(heading + "\n" + "\n".join("  - " + clean(line) for line in lines) + "\n")
     for line in CLOSING:
         print(line)
 
 
+def shorten(text, limit=150):
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+
+
 def pdf_report(report, light=False):
-    colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim",
-              "do first": "orange", "worth doing": "yellow", "optional": "gray"}
-    found = report["findings"]
+    colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
+    items = report["items"]
+    steps = []
+    for step in report["plan"]:
+        rows = [("Items", ", ".join(step["items"])), ("Where", step["where"]), ("How", step["how"])]
+        if step["by_rule"]:
+            rows.append(("By rule", "; ".join("%s: %s" % (name, ", ".join(i[7:] for i in ids)) for name, ids in step["by_rule"].items())))
+        steps.append({"tag": "Step %d" % step["step"], "color": "brand", "ref": "%d item%s" % (len(step["items"]), "s" * (len(step["items"]) != 1)),
+                      "title": step["title"], "rows": rows + [("Then", step["check"])]})
+    table = {"columns": [("ID", 66), ("Severity", 60), ("Action to resolve", 250), ("Plan", 148)],
+             "rows": [[[(i["id"], "ink", True)], [(i["severity"].capitalize(), "ink" if light else colors[i["severity"]], False)],
+                       [(i["title"], "ink", True), (shorten(i["where"]), "ink3", False), (i["action"], "ink2", False)],
+                       [(i["plan"], "ink2", False)]] for i in items]}
     return report_pdf.build(
         app="PAN-OS Config Audit", icon="audit", title="Audit report: " + report["hostname"],
         facts=[("PAN-OS", report["version"]), ("Active rules", str(report["active_rules"])),
                ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
-        tiles=[(s.capitalize(), sum(f["severity"] == s for f in found), colors[s]) for s in SEVERITIES],
-        notes=report["notes"] + [" ".join(CLOSING)], heading="Findings",
-        items=[{"tag": f["severity"], "color": colors[f["severity"]], "ref": f["id"], "title": f["title"],
-                "rows": [("Where", f["where"]), ("Why", f["why"]), ("Do this", f["fix"])]} for f in found],
-        more=[("Recommendations", "Hardening steps and features to consider, most useful first. Features that need a subscription say so.",
-               [{"tag": r["priority"], "color": colors[r["priority"]],
-                 "ref": r["id"], "title": r["title"], "rows": [("Seen", r["seen"]), ("Why", r["why"]), ("Do this", r["how"])]}
-                for r in report["recommendations"]]),
-              ("Already in place", "", report["in_place"]),
-              ("Check by hand", "A config file can't show these.", ["%(id)s: %(text)s" % m for m in report["manual_checks"]])],
-        plan=[(i, p, colors[p], what) for i, p, what in action_plan(report)],
-        closing=[], light=light)
+        tiles=[(s.capitalize(), sum(i["severity"] == s for i in items), colors[s]) for s in SEVERITIES],
+        notes=report["notes"] + [" ".join(CLOSING)],
+        sections=[("Plan", "The fewest steps, in this order. " + BEFORE, steps),
+                  ("Action items", "Most severe first. The Plan column says what to do at the same time.", [table] if items else []),
+                  ("Details", "Why each item matters.",
+                   [{"tag": i["severity"], "color": colors[i["severity"]], "ref": i["id"], "title": i["title"],
+                     "rows": [("Where", i["where"]), ("Why", i["why"])]} for i in items]),
+                  ("Already in place", "", report["in_place"]),
+                  ("Check by hand", "A config file can't show these.", report["manual_checks"])], light=light)
 
 
 def main():
@@ -568,7 +567,7 @@ def main():
             return 2
         print("Saved PDF report: " + args.pdf, file=sys.stderr)
     # 1 when something serious was found, so it can fail a scheduled job.
-    return 1 if any(f["severity"] in ("critical", "high") for f in report["findings"]) else 0
+    return 1 if report["serious_findings"] else 0
 
 
 if __name__ == "__main__":

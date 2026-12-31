@@ -21,7 +21,7 @@ SAMPLE = pathlib.Path(ROOT, "sample", "config.xml").read_bytes()
 
 
 def checks(xml, zones=None):
-    return {(f["check"], f["severity"]) for f in audit.audit(audit.parse_xml(xml), zones)["findings"]}
+    return {(i["check"], i["severity"]) for i in audit.audit(audit.parse_xml(xml), zones)["items"]}
 
 
 class SampleConfig(unittest.TestCase):
@@ -36,7 +36,7 @@ class SampleConfig(unittest.TestCase):
 
     def test_good_rule_is_not_flagged(self):
         report = audit.audit(audit.parse_xml(SAMPLE))
-        self.assertFalse([f for f in report["findings"] if "LAN web" in f["where"]])
+        self.assertFalse([i for i in report["items"] if "LAN web" in i["where"]])
 
     def test_any_any_from_internet_is_critical(self):
         self.assertIn(("RULE-ANY", "critical"), checks(SAMPLE.replace(b"<from><member>Guest", b"<from><member>ISP")))
@@ -132,7 +132,7 @@ class Recommendations(unittest.TestCase):
             self.assertIn(old, xml)
             xml = xml.replace(old, new, 1)
         report = audit.audit(audit.parse_xml(xml))
-        return {r["title"] for r in report["recommendations"]}, report["in_place"]
+        return {i["title"] for i in report["items"]}, report["in_place"]
 
     def test_sample_gets_suggestions(self):
         titles, good = self.titles()
@@ -161,13 +161,13 @@ class Recommendations(unittest.TestCase):
         objects = (b"<zone>", b"<address><entry name='home-pc'/><entry name='old-nas'/></address>"
                    b"<external-list><entry name='my-list'/></external-list><zone>")
         report = audit.audit(audit.parse_xml(SAMPLE.replace(*objects)))
-        seen = {r["title"]: r["seen"] for r in report["recommendations"]}
+        seen = {i["title"]: i["where"] for i in report["items"]}
         self.assertEqual(seen["Remove unused address objects"], "1 not used anywhere: old-nas.")
         self.assertIn("my-list", seen["Use or remove your external lists"])
 
     def test_empty_config(self):
         report = audit.audit(audit.parse_xml(b"<config><devices><entry name='x'/></devices></config>"))
-        self.assertTrue(report["recommendations"])
+        self.assertTrue(report["items"])
 
 
 LICENSES = """
@@ -193,7 +193,7 @@ class Licenses(unittest.TestCase):
     def check(self, text, used, today=date(2026, 12, 31)):
         out, recs = audit.Findings(), []
         licensing.check(licensing.from_text(text), used, False, out, lambda code, *rest: recs.append(code), [], today)
-        return {f["id"] for f in out}, set(recs)
+        return {f["check"] for f in out}, set(recs)
 
     def test_expired_expiring_and_unused(self):
         found, recs = self.check(LICENSES, {"virus", "url-filtering"})
@@ -213,25 +213,42 @@ class Licenses(unittest.TestCase):
 
     def test_old_content(self):
         report = audit.audit(audit.parse_xml(SAMPLE), system_info={"app-release-date": "2020/01/01 10:00:00"})
-        self.assertIn("UPDATE-OLD", [f["id"] for f in report["findings"]])
+        self.assertIn("UPDATE-OLD", [i["check"] for i in report["items"]])
 
 
-class ActionIds(unittest.TestCase):
-    def test_unique_and_stable(self):
-        report = audit.audit(audit.parse_xml(SAMPLE))
-        ids = [row[0] for row in audit.action_plan(report)]
-        self.assertEqual(len(ids), len(set(ids)))
-        priorities = [row[1] for row in audit.action_plan(report)]
-        self.assertLess(priorities.index("do first"), priorities.index("medium"))
-        self.assertEqual(len(ids), len(report["findings"]) + len(report["recommendations"]))
-        fixed = audit.audit(audit.parse_xml(SAMPLE.replace(b"<log-end>no</log-end>", b"")))
-        kept = {row[0] for row in audit.action_plan(fixed)}
-        self.assertEqual({i for i in ids if i not in kept and not i.startswith("RULE-LOG-")}, set())
+class Plan(unittest.TestCase):
+    def setUp(self):
+        self.report = audit.audit(audit.parse_xml(SAMPLE))
+
+    def test_ids_run_in_order_of_severity(self):
+        items = self.report["items"]
+        self.assertEqual([i["id"] for i in items], ["PAN-ID-%02d" % n for n in range(1, len(items) + 1)])
+        ranks = [audit.SEVERITIES.index(i["severity"]) for i in items]
+        self.assertEqual(ranks, sorted(ranks))
+        self.assertTrue(all(i["action"] and i["plan"] for i in items))
+
+    def test_every_item_is_in_exactly_one_step(self):
+        planned = [i for step in self.report["plan"] for i in step["items"]]
+        self.assertEqual(sorted(planned), [i["id"] for i in self.report["items"]])
+        self.assertEqual([s["step"] for s in self.report["plan"]], list(range(1, len(self.report["plan"]) + 1)))
+
+    def test_internet_exposure_comes_first(self):
+        first = self.report["plan"][0]["items"]
+        checks = {i["check"] for i in self.report["items"] if i["id"] in first}
+        self.assertEqual(checks, {"MGMT-INTERNET", "RULE-REMOTE"})
+
+    def test_items_solved_by_deleting_a_rule_say_so(self):
+        item = next(i for i in self.report["items"] if i["check"] == "RULE-PROFILES" and "Remote desktop" in i["where"])
+        self.assertIn("Already solved if you delete the rule for PAN-ID-02", item["plan"])
+
+    def test_fixes_to_one_rule_are_grouped(self):
+        rules = {name: ids for step in self.report["plan"] for name, ids in step["by_rule"].items()}
+        self.assertEqual(len(rules["Guest temp fix"]), 3)
 
 
 class Pdf(unittest.TestCase):
     def build(self, items):
-        return report_pdf.build("App", "audit", "T", [("Name", "x")], [("High", 1, "red")], ["note"], "Findings", items, ["end"])
+        return report_pdf.build("App", "audit", "T", [("Name", "x")], [("High", 1, "red")], ["note"], [("Findings", "", items)])
 
     def item(self, text):
         return {"tag": "high", "color": "red", "ref": text, "title": text, "rows": [("Where", text)]}
@@ -248,6 +265,11 @@ class Pdf(unittest.TestCase):
     def test_awkward_text(self):
         for text in ("", "x" * 9000, "word " * 6000, "\u9632\u706b\u5899 caf\u00e9 \U0001f525"):
             self.assertTrue(self.build([self.item(text)]).endswith(b"%%EOF\n"))
+
+    def test_long_table(self):
+        row = [[("PAN-ID-01", "ink", True)], [("word " * 60, "ink2", False)]]
+        data = self.build([{"columns": [("ID", 70), ("Action", 454)], "rows": [row] * 40}])
+        self.assertGreater(data.count(b"/Type /Page "), 2)
 
     def test_lines_fit(self):
         for line in report_pdf.wrap("W" * 500 + " some words " * 40, 9, False, 300):

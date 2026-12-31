@@ -10,9 +10,11 @@ Standard library only. It never sends a command that changes the firewall.
 Not affiliated with Palo Alto Networks.
 """
 import argparse
+import csv
 import getpass
 import hashlib
 import http.client
+import io
 import json
 import os
 import re
@@ -466,20 +468,17 @@ def print_report(report):
     print("Internet zones: " + (", ".join(report["internet_zones"]) or "none recognised"))
     for note in report["notes"]:
         print("NOTE: " + note)
-    print("Action items: " + ", ".join("%d %s" % (sum(i["severity"] == s for i in report["items"]), s) for s in SEVERITIES) + "\n")
-    for i in report["items"]:
-        label = i["severity"].upper()
-        if use_color:
-            label = "\033[%sm%s\033[0m" % (colors[i["severity"]], label)
-        print("%s [%s] %s\n  Where:  %s\n  Why:    %s\n  Action: %s\n  Plan:   %s\n" % (
-            i["id"], label, clean(i["title"]), clean(i["where"]), i["why"], i["action"], i["plan"]))
-    print("PLAN (fewest steps, in this order)\n" + BEFORE + "\n")
+    print("Findings: " + ", ".join("%d %s" % (sum(i["severity"] == s for i in report["items"]), s) for s in SEVERITIES) + "\n")
+    print("FINDINGS/PLAN\n" + BEFORE + "\n")
     for step in report["plan"]:
-        print("Step %d: %s\n  Items: %s\n  Where: %s\n  How:   %s" % (
-            step["step"], step["title"], ", ".join(step["items"]), step["where"], step["how"]))
-        for name, ids in step["by_rule"].items():
-            print("         Rule '%s': %s" % (name, ", ".join(ids)))
-        print("  Then:  %s\n" % step["check"])
+        print("=== Step %d: %s ===\nWhere: %s\nHow:   %s\nThen:  %s\n" % (
+            step["step"], step["title"], step["where"], step["how"], step["check"]))
+        for i in (i for i in report["items"] if i["step"] == step["step"]):
+            label = i["severity"].upper()
+            if use_color:
+                label = "\033[%sm%s\033[0m" % (colors[i["severity"]], label)
+            print("%s [%s] %s\n  Where:  %s\n  Why:    %s\n  Action: %s\n  Plan:   %s\n" % (
+                i["id"], label, clean(i["title"]), clean(i["where"]), i["why"], i["action"], i["plan"]))
     for heading, lines in (("ALREADY IN PLACE", report["in_place"]), ("CHECK BY HAND (a config file can't show these)", report["manual_checks"])):
         if lines:
             print(heading + "\n" + "\n".join("  - " + clean(line) for line in lines) + "\n")
@@ -487,36 +486,44 @@ def print_report(report):
         print(line)
 
 
-def shorten(text, limit=150):
+def shorten(text, limit=300):
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " ..."
+
+
+def csv_report(report):
+    """The Findings/Plan table for Excel or another spreadsheet."""
+    def cell(value):
+        # A name starting with one of these would run as a formula when the file is opened.
+        return "'" + value if value[:1] in ("=", "+", "-", "@") else value
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["ID", "Severity", "Finding", "Where", "Why", "Action to resolve", "Plan", "Step", "Done"])
+    names = {step["step"]: "%d. %s" % (step["step"], step["title"]) for step in report["plan"]}
+    for i in report["items"]:
+        writer.writerow([cell(v) for v in (i["id"], i["severity"].capitalize(), i["title"], i["where"], i["why"], i["action"],
+                                           i["plan"], names[i["step"]], "")])
+    return out.getvalue().encode("utf-8-sig")  # the marker tells Excel the text is UTF-8
 
 
 def pdf_report(report, light=False):
     colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
     items = report["items"]
-    steps = []
+    rows = []
     for step in report["plan"]:
-        rows = [("Items", ", ".join(step["items"])), ("Where", step["where"]), ("How", step["how"])]
-        if step["by_rule"]:
-            rows.append(("By rule", "; ".join("%s: %s" % (name, ", ".join(i[7:] for i in ids)) for name, ids in step["by_rule"].items())))
-        steps.append({"tag": "Step %d" % step["step"], "color": "brand", "ref": "%d item%s" % (len(step["items"]), "s" * (len(step["items"]) != 1)),
-                      "title": step["title"], "rows": rows + [("Then", step["check"])]})
-    table = {"columns": [("ID", 66), ("Severity", 60), ("Action to resolve", 250), ("Plan", 148)],
-             "rows": [[[(i["id"], "ink", True)], [(i["severity"].capitalize(), "ink" if light else colors[i["severity"]], False)],
-                       [(i["title"], "ink", True), (shorten(i["where"]), "ink3", False), (i["action"], "ink2", False)],
-                       [(i["plan"], "ink2", False)]] for i in items]}
+        rows.append({"title": "Step %d: %s" % (step["step"], step["title"]),
+                     "lines": ["Where: " + step["where"], "How: " + step["how"], "Then: " + step["check"]]})
+        rows += [[[(i["id"], "ink", True)], [(i["severity"].capitalize(), "ink" if light else colors[i["severity"]], False)],
+                  [(i["title"], "ink", True), (shorten(i["where"]), "ink3", False), (i["why"], "ink2", False)],
+                  [(i["action"], "ink2", False)], [(i["plan"], "ink2", False)]] for i in items if i["step"] == step["step"]]
+    table = {"columns": [("ID", 62), ("Severity", 54), ("Finding", 158), ("Action to resolve", 150), ("Plan", 100)], "rows": rows}
     return report_pdf.build(
-        app="PAN-OS Config Audit", icon="audit", title="Audit report: " + report["hostname"],
-        facts=[("PAN-OS", report["version"]), ("Active rules", str(report["active_rules"])),
+        app="PAN-OS Config Audit", icon="audit", title="Security audit report",
+        facts=[("Firewall", report["hostname"]), ("PAN-OS version", report["version"]), ("Active rules", str(report["active_rules"])),
                ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
         tiles=[(s.capitalize(), sum(i["severity"] == s for i in items), colors[s]) for s in SEVERITIES],
         notes=report["notes"] + [" ".join(CLOSING)],
-        sections=[("Plan", "The fewest steps, in this order. " + BEFORE, steps),
-                  ("Action items", "Most severe first. The Plan column says what to do at the same time.", [table] if items else []),
-                  ("Details", "Why each item matters.",
-                   [{"tag": i["severity"], "color": colors[i["severity"]], "ref": i["id"], "title": i["title"],
-                     "rows": [("Where", i["where"]), ("Why", i["why"])]} for i in items]),
+        sections=[("Findings/Plan", "Work from top to bottom. " + BEFORE, [table] if items else []),
                   ("Already in place", "", report["in_place"]),
                   ("Check by hand", "A config file can't show these.", report["manual_checks"])], light=light)
 
@@ -531,12 +538,15 @@ def main():
     parser.add_argument("--licenses", metavar="FILE", help="saved output of the CLI command: request license info")
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument("--pdf", metavar="FILE.pdf", help="also save a PDF report")
+    parser.add_argument("--csv", metavar="FILE.csv", help="also save the findings and plan as a spreadsheet")
     parser.add_argument("--pdf-light", action="store_true", help="use a light background in the PDF, better for printing")
     args = parser.parse_args()
     if bool(args.config) == bool(args.host):
         parser.error("give either a config file or --host")
     if args.pdf and not args.pdf.lower().endswith(".pdf"):
         parser.error("the --pdf file name must end in .pdf")
+    if args.csv and not args.csv.lower().endswith(".csv"):
+        parser.error("the --csv file name must end in .csv")
     licenses, info = None, None
     try:
         if args.host:
@@ -566,6 +576,13 @@ def main():
             print("Could not save the PDF: %s" % exc, file=sys.stderr)
             return 2
         print("Saved PDF report: " + args.pdf, file=sys.stderr)
+    if args.csv:
+        try:
+            report_pdf.write_private(args.csv, csv_report(report))
+        except OSError as exc:
+            print("Could not save the spreadsheet: %s" % exc, file=sys.stderr)
+            return 2
+        print("Saved spreadsheet: " + args.csv, file=sys.stderr)
     # 1 when something serious was found, so it can fail a scheduled job.
     return 1 if report["serious_findings"] else 0
 

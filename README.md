@@ -40,15 +40,14 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 | `--licenses FILE` | Saved output of the CLI command `request license info`, to check licenses with an exported config. `--host` reads them itself |
 | `--json` | JSON output |
 | `--pdf FILE.pdf` | Also save a PDF report styled like the website |
+| `--csv FILE.csv` | Also save the Findings/Plan table as a spreadsheet that opens in Excel |
 | `--pdf-light` | Light background in the PDF, better for printing |
 
 Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (suggestions don't count), `2` the audit could not run.
 
 ## What's in the report
 
-- **Plan:** the fewest steps, in order. Each step lists the items to fix together and what to check afterwards.
-- **Action items:** a table with an ID, severity, action and plan for each item. IDs run from `PAN-ID-01`, most severe first.
-- **Details:** where each item was found and why it matters.
+- **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, in the order to do them, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
 - **Already in place** and **Check by hand:** good practice found, and things a config file can't show.
 
 IDs are numbered fresh on each run, so finish working from one report before you create the next.

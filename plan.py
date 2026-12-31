@@ -44,16 +44,18 @@ def step_for(check, severity):
 
 
 def build(findings, recommendations):
-    """Return (items, steps). Items are numbered most severe first. Steps are in the order to do them."""
+    """Return (items, steps), both in the order to work through them. Within a step, the most severe come first."""
     items = [dict(check=f["check"], severity=f["severity"], title=f["title"], where=f["where"], why=f["why"], action=f["fix"])
              for f in findings]
     items += [dict(check=r["check"], severity=r["severity"], title=r["title"], where=r["seen"], why=r["why"], action=r["how"])
               for r in recommendations]
     items.sort(key=lambda i: ORDER.index(i["severity"]))
     grouped = {}
+    for item in items:
+        grouped.setdefault(step_for(item["check"], item["severity"]), []).append(item)
+    items = [item for key in sorted(grouped) for item in grouped[key]]
     for number, item in enumerate(items, 1):
         item["id"] = "PAN-ID-%02d" % number
-        grouped.setdefault(step_for(item["check"], item["severity"]), []).append(item)
     exposed = {i["where"]: i["id"] for i in grouped.get(1, []) if ", rule '" in i["where"]}
     steps = []
     for number, key in enumerate(sorted(grouped), 1):
@@ -64,15 +66,19 @@ def build(findings, recommendations):
             if rule:
                 by_rule.setdefault(rule.group(1), []).append(item)
         for item in members:
-            others = [i["id"][7:] for i in members if i is not item]
             item["step"] = number
-            item["plan"] = "Step %d: %s." % (number, title[0].lower() + title[1:])
+            item["plan"] = "Step %d." % number
             same = next((v for v in by_rule.values() if any(i is item for i in v)), [])
             same = [i["id"][7:] for i in same if i is not item]
             if same:
                 item["plan"] += " Open this rule once and also fix %s." % ", ".join(same)
-            elif others:
-                item["plan"] += " Do together with %s." % ", ".join(others)
+            elif len(members) == 1:
+                item["plan"] += " The only item in this step."
+            elif key == 7:
+                item["plan"] += " Do this one on its own."
+            else:
+                item["plan"] += " Do %s %s %s together." % (
+                    members[0]["id"][7:], "and" if len(members) == 2 else "to", members[-1]["id"][7:])
             if key != 1 and item["where"] in exposed:
                 item["plan"] += " Already solved if you delete the rule for %s in step 1." % exposed[item["where"]]
         steps.append({"step": number, "title": title, "where": where, "how": how, "check": check,

@@ -1,5 +1,7 @@
+import csv
 import hashlib
 import http.server
+import io
 import json
 import os
 import pathlib
@@ -220,12 +222,19 @@ class Plan(unittest.TestCase):
     def setUp(self):
         self.report = audit.audit(audit.parse_xml(SAMPLE))
 
-    def test_ids_run_in_order_of_severity(self):
+    def test_ids_run_in_working_order(self):
         items = self.report["items"]
         self.assertEqual([i["id"] for i in items], ["PAN-ID-%02d" % n for n in range(1, len(items) + 1)])
-        ranks = [audit.SEVERITIES.index(i["severity"]) for i in items]
+        ranks = [(i["step"], audit.SEVERITIES.index(i["severity"])) for i in items]
         self.assertEqual(ranks, sorted(ranks))
         self.assertTrue(all(i["action"] and i["plan"] for i in items))
+
+    def test_spreadsheet(self):
+        self.report["items"][0]["where"] = "=1+1"
+        rows = list(csv.reader(io.StringIO(audit.csv_report(self.report).decode("utf-8-sig"))))
+        self.assertEqual(len(rows), len(self.report["items"]) + 1)
+        self.assertEqual(rows[0][:2], ["ID", "Severity"])
+        self.assertEqual(rows[1][3], "'=1+1")
 
     def test_every_item_is_in_exactly_one_step(self):
         planned = [i for step in self.report["plan"] for i in step["items"]]

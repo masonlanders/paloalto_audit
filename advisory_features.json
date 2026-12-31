@@ -1,0 +1,478 @@
+[
+ {
+  "key": "ipsec",
+  "label": "IPsec / IKE VPN tunnels",
+  "re": [
+   "\\bIPSec\\b|\\bIKE(v[12])?\\b|Site-to-Site VPN",
+   "i"
+  ],
+  "skip": [
+   "Enable IPSec",
+   ""
+  ]
+ },
+ {
+  "key": "globalprotect",
+  "label": "GlobalProtect portal or gateway",
+  "re": [
+   "GlobalProtect (Portal|Gateway)",
+   "i"
+  ],
+  "skip": [
+   "in use by any authentication-enabled service",
+   "i"
+  ]
+ },
+ {
+  "key": "pqc",
+  "label": "Post-quantum (PQC) ciphers on IKEv2 tunnels",
+  "re": [
+   "post[- ]quantum|\\bPQC\\b",
+   "i"
+  ],
+  "implies": "ipsec"
+ },
+ {
+  "key": "ikeCert",
+  "label": "IKE certificate auth with CRL/OCSP checking",
+  "re": [
+   "CRL or OCSP|OCSP revocation",
+   "i"
+  ],
+  "implies": "ipsec"
+ },
+ {
+  "key": "aesCcm",
+  "label": "AES-128-CCM in an IPsec crypto profile",
+  "re": [
+   "AES-128-CCM",
+   ""
+  ],
+  "implies": "ipsec"
+ },
+ {
+  "key": "lsvpn",
+  "label": "Large Scale VPN (LSVPN) satellites",
+  "re": [
+   "\\bLSVPN\\b|Large Scale VPN",
+   "i"
+  ]
+ },
+ {
+  "key": "clientless",
+  "label": "GlobalProtect Clientless VPN",
+  "re": [
+   "Clientless VPN",
+   "i"
+  ],
+  "skip": [
+   "in use by any authentication-enabled service",
+   "i"
+  ]
+ },
+ {
+  "key": "gpThirdParty",
+  "label": "Third-party VPN clients on GlobalProtect",
+  "re": [
+   "third-party VPN clients",
+   "i"
+  ],
+  "implies": "globalprotect"
+ },
+ {
+  "key": "gpCookies",
+  "label": "GlobalProtect authentication override cookies",
+  "re": [
+   "authentication override cookies|cookie for authentication override",
+   "i"
+  ],
+  "implies": "globalprotect"
+ },
+ {
+  "key": "gpClientCert",
+  "label": "GlobalProtect client certificate authentication",
+  "re": [
+   "client certificate (authentication|verification)",
+   "i"
+  ],
+  "implies": "globalprotect"
+ },
+ {
+  "key": "gpSslVpn",
+  "label": "GlobalProtect SSL VPN tunnel mode or fallback",
+  "re": [
+   "SSL VPN (either )?as a fallback|SSL VPN fallback",
+   "i"
+  ],
+  "implies": "globalprotect"
+ },
+ {
+  "key": "gpPasscode",
+  "label": "GlobalProtect app disable/disconnect passcode",
+  "re": [
+   "Allow with Passcode",
+   "i"
+  ],
+  "implies": "globalprotect"
+ },
+ {
+  "key": "gpLocalNet",
+  "label": "GlobalProtect split tunnel: local network access",
+  "re": [
+   "direct access to the local network",
+   "i"
+  ],
+  "implies": "globalprotect"
+ },
+ {
+  "key": "sdwan",
+  "label": "SD-WAN with Direct Internet Access",
+  "re": [
+   "SD-WAN Interface Profile",
+   "i"
+  ]
+ },
+ {
+  "key": "macsec",
+  "label": "NGFW cluster with MACsec (PA-7500)",
+  "re": [
+   "\\bMACsec\\b",
+   ""
+  ]
+ },
+ {
+  "key": "authPortal",
+  "label": "Authentication Portal (Captive Portal)",
+  "re": [
+   "Authentication Portal|Captive Portal",
+   "i"
+  ],
+  "skip": [
+   "in use by any authentication-enabled service",
+   "i"
+  ],
+  "implies": "userId"
+ },
+ {
+  "key": "userId",
+  "label": "User-ID",
+  "re": [
+   "User-ID",
+   "i"
+  ],
+  "skip": [
+   "in use by any authentication-enabled service",
+   "i"
+  ]
+ },
+ {
+  "key": "tsa",
+  "label": "User-ID Terminal Server Agent",
+  "re": [
+   "Terminal Server Agent",
+   "i"
+  ],
+  "implies": "userId"
+ },
+ {
+  "key": "ntlm",
+  "label": "NTLM authentication",
+  "re": [
+   "\\bNTLM\\b",
+   ""
+  ],
+  "implies": "userId"
+ },
+ {
+  "key": "cie",
+  "label": "Cloud Identity Engine",
+  "re": [
+   "Cloud Identity Engine",
+   "i"
+  ]
+ },
+ {
+  "key": "saml",
+  "label": "SAML authentication",
+  "re": [
+   "\\bSAML\\b",
+   ""
+  ]
+ },
+ {
+  "key": "cas",
+  "label": "Cloud Authentication Service",
+  "re": [
+   "Cloud Authentication Service|\\bCAS\\b",
+   ""
+  ]
+ },
+ {
+  "key": "radius",
+  "label": "RADIUS authentication",
+  "re": [
+   "\\bRADIUS\\b",
+   ""
+  ]
+ },
+ {
+  "key": "mfa",
+  "label": "Multi-factor authentication (MFA)",
+  "re": [
+   "Multi-Factor Authentication|\\bMFA\\b",
+   "i"
+  ]
+ },
+ {
+  "key": "scep",
+  "label": "SCEP certificate profile",
+  "re": [
+   "\\bSCEP\\b",
+   ""
+  ],
+  "skip": [
+   "do not need to have explicitly configured SCEP",
+   "i"
+  ]
+ },
+ {
+  "key": "hsm",
+  "label": "Hardware Security Module (Luna HSM)",
+  "re": [
+   "Hardware Security Module|\\bHSM\\b",
+   ""
+  ]
+ },
+ {
+  "key": "decryption",
+  "label": "SSL/TLS decryption",
+  "re": [
+   "decrypt|SSL Forward Proxy|SSL Inbound Inspection",
+   "i"
+  ]
+ },
+ {
+  "key": "decryptExclusions",
+  "label": "Predefined decryption exclusions",
+  "re": [
+   "Decryption Exclusions",
+   "i"
+  ],
+  "implies": "decryption"
+ },
+ {
+  "key": "http2",
+  "label": "HTTP/2 inspection or HTTP/2 support",
+  "re": [
+   "HTTP\\/2",
+   ""
+  ]
+ },
+ {
+  "key": "dnsSecurity",
+  "label": "DNS Security",
+  "re": [
+   "DNS Security",
+   "i"
+  ]
+ },
+ {
+  "key": "webProxy",
+  "label": "Web proxy (explicit or transparent)",
+  "re": [
+   "web proxy|explicit proxy|URL proxy",
+   "i"
+  ]
+ },
+ {
+  "key": "urlFiltering",
+  "label": "URL Filtering profiles in security rules",
+  "re": [
+   "URL Filtering profile",
+   "i"
+  ]
+ },
+ {
+  "key": "urlCustom",
+  "label": "Custom URL categories, EDLs or URL response pages",
+  "re": [
+   "URL filtering is enabled with customized response|custom URL Filtering HTML response|custom URL category|External Dynamic List",
+   "i"
+  ],
+  "implies": "urlFiltering"
+ },
+ {
+  "key": "wildfire",
+  "label": "WildFire",
+  "re": [
+   "WildFire services",
+   "i"
+  ]
+ },
+ {
+  "key": "gtp",
+  "label": "GTP Security",
+  "re": [
+   "GTP security",
+   "i"
+  ],
+  "neg": [
+   "GTP Security (is )?disabled",
+   "i"
+  ]
+ },
+ {
+  "key": "sctp",
+  "label": "SCTP Security",
+  "re": [
+   "\\bSCTP\\b",
+   ""
+  ]
+ },
+ {
+  "key": "dnsProxy",
+  "label": "DNS Proxy",
+  "re": [
+   "DNS Proxy",
+   "i"
+  ]
+ },
+ {
+  "key": "ipv6",
+  "label": "IPv6 on any interface",
+  "re": [
+   "IPv6",
+   ""
+  ]
+ },
+ {
+  "key": "ospfv3",
+  "label": "OSPFv3 routing",
+  "re": [
+   "OSPFv3",
+   ""
+  ],
+  "implies": "ipv6"
+ },
+ {
+  "key": "bgp",
+  "label": "BGP routing",
+  "re": [
+   "\\bBGP\\b",
+   ""
+  ]
+ },
+ {
+  "key": "lldp",
+  "label": "LLDP",
+  "re": [
+   "\\bLLDP\\b",
+   ""
+  ]
+ },
+ {
+  "key": "xmlApi",
+  "label": "XML API access",
+  "re": [
+   "XML API",
+   ""
+  ]
+ },
+ {
+  "key": "telnet",
+  "label": "Telnet service",
+  "re": [
+   "Telnet service",
+   "i"
+  ]
+ },
+ {
+  "key": "sshCiphers",
+  "label": "SSH with CHACHA20-POLY1305 or ETM ciphers",
+  "re": [
+   "CHACHA20|Encrypt-then-MAC",
+   "i"
+  ]
+ },
+ {
+  "key": "fips",
+  "label": "FIPS-CC mode",
+  "re": [
+   "FIPS-CC",
+   ""
+  ],
+  "neg": [
+   "non-FIPS-CC",
+   "i"
+  ]
+ },
+ {
+  "key": "customRole",
+  "label": "Custom admin roles",
+  "re": [
+   "custom role",
+   "i"
+  ]
+ },
+ {
+  "key": "logForwarding",
+  "label": "Log forwarding",
+  "re": [
+   "log forwarding",
+   "i"
+  ]
+ },
+ {
+  "key": "syslogAfterChange",
+  "label": "after-change-detail field in custom syslog",
+  "re": [
+   "after-change-detail",
+   "i"
+  ],
+  "implies": "logForwarding"
+ },
+ {
+  "key": "schedExport",
+  "label": "Scheduled configuration exports",
+  "re": [
+   "scheduled configuration export",
+   "i"
+  ]
+ },
+ {
+  "key": "sysProxy",
+  "label": "System proxy server for updates",
+  "re": [
+   "system proxy server",
+   "i"
+  ]
+ },
+ {
+  "key": "dynUpdates",
+  "label": "Dynamic updates direct from the update server",
+  "re": [
+   "dynamic updates from an update server",
+   "i"
+  ]
+ },
+ {
+  "key": "collectorGroup",
+  "label": "Log Collector / Collector Group",
+  "re": [
+   "Collector Group",
+   "i"
+  ]
+ },
+ {
+  "key": "panoCustomCert",
+  "label": "Custom certificate auth with managed firewalls",
+  "re": [
+   "custom certificate authentication",
+   "i"
+  ],
+  "neg": [
+   "not applicable when custom certificate authentication",
+   "i"
+  ]
+ }
+]

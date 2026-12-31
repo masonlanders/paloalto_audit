@@ -28,10 +28,11 @@ import hardening
 import licensing
 import plan
 import report_pdf
+import vulns
 
 BEFORE = "Before you start, save a named configuration snapshot (Device > Setup > Operations) so you can go back."
 CLOSING = ["These checks cover common mistakes, not everything. A short list does not prove the firewall is secure.",
-           "Check the PAN-OS version for known vulnerabilities: https://paloalto.masonlanders.com"]
+           "Look up any PAN-OS version at https://paloalto.masonlanders.com"]
 SEVERITIES = plan.ORDER
 INTERNET_NAME = re.compile(r"untrust|outside|internet|external|(^|[-_ ])wan([-_ ]|\d|$)", re.I)
 RISKY_APPS = {
@@ -334,7 +335,7 @@ def check_admins(root, out):
                 "Local admin accounts can have weak passwords.", "Turn on Minimum Password Complexity.")
 
 
-def audit(root, internet_zones=None, licenses=None, system_info=None):
+def audit(root, internet_zones=None, licenses=None, system_info=None, advisories=None, version=None, model=None):
     """Return a report dict for a PAN-OS <config> element."""
     if root.tag != "config":
         nested = root.find(".//config")
@@ -365,15 +366,31 @@ def audit(root, internet_zones=None, licenses=None, system_info=None):
         notes.append("This firewall is managed by Panorama. Rules and settings pushed from Panorama may be missing here.")
     check_management(device, internet, out)
     check_admins(root, out)
-    recommendations, in_place = hardening.recommend(root, device, internet, rules, out, licenses)
+    recommendations, in_place, used = hardening.recommend(root, device, internet, rules, out, licenses)
     if not licenses:
         notes.append("Licenses were not checked, because a config file doesn't include them. Add --licenses to check them.")
     check_content_age(system_info, out)
+    managed = any("Panorama" in n for n in notes)
+    exact = version or (system_info or {}).get("sw-version")
+    version = exact or clean(root.get("detail-version") or root.get("version"))
+    known = None
+    if advisories:
+        try:
+            known = vulns.check(advisories[0], advisories[1], version, model or (system_info or {}).get("model"),
+                                vulns.answers_from(root, device, used, managed), out)
+        except ValueError as exc:
+            notes.append("Known vulnerabilities were not checked: %s. Add --panos with the version from the Dashboard." % exc)
+        else:
+            if not exact and "-h" not in version:
+                notes.append("This config shows PAN-OS %s without a hotfix number. If the Dashboard shows one, such as %s-h7, run again "
+                             "with --panos, because hotfixes change which vulnerabilities apply." % (version, version))
+    else:
+        notes.append("Known vulnerabilities were not checked. Add --vulns to check them.")
     manual = [m for m in hardening.MANUAL_CHECKS if not (licenses and m[0] == "LICENSES")]
     items, steps = plan.build(out, recommendations)
     return {
         "hostname": text(device, "deviceconfig/system/hostname", "unknown"),
-        "version": clean(root.get("detail-version") or root.get("version")) or "unknown",
+        "version": version or "unknown", "vulnerabilities": known,
         "internet_zones": sorted(internet), "active_rules": len(rules), "notes": notes, "items": items, "plan": steps,
         "serious_findings": sum(f["severity"] in ("critical", "high") for f in out), "in_place": in_place, "manual_checks": [m[1] for m in manual],
     }
@@ -479,6 +496,13 @@ def print_report(report):
                 label = "\033[%sm%s\033[0m" % (colors[i["severity"]], label)
             print("%s [%s] %s\n  Where:  %s\n  Why:    %s\n  Action: %s\n  Plan:   %s\n" % (
                 i["id"], label, clean(i["title"]), clean(i["where"]), i["why"], i["action"], i["plan"]))
+    if report["vulnerabilities"]:
+        known = report["vulnerabilities"]
+        print("KNOWN VULNERABILITIES (%d advisories compared, data from %s)\n" % (known["compared"], known["data_date"]))
+        for v in known["items"]:
+            print("%s [%s] %s\n  %s %s\n  Fixed in: %s\n" % (
+                clean(v["id"]), v["severity"].upper(), clean(v["title"]), "Affected." if v["status"] == "affected" else "To check.",
+                clean(v["reason"]), clean(v["fixed_in"]) or "see the advisory"))
     for heading, lines in (("ALREADY IN PLACE", report["in_place"]), ("CHECK BY HAND (a config file can't show these)", report["manual_checks"])):
         if lines:
             print(heading + "\n" + "\n".join("  - " + clean(line) for line in lines) + "\n")
@@ -505,6 +529,30 @@ def csv_report(report):
     return out.getvalue().encode("utf-8-sig")  # the marker tells Excel the text is UTF-8
 
 
+def vulnerability_section(known, colors, light):
+    if not known:
+        return "", "", []
+    rows = []
+    for status, title, line in (("affected", "Affected", "The version is vulnerable, and no setting in this config rules it out."),
+                                ("check", "To check", "The version is vulnerable, but only with certain settings. Look these up on the firewall.")):
+        group = [v for v in known["items"] if v["status"] == status]
+        if group:
+            rows.append({"title": "%s: %d" % (title, len(group)), "lines": [line]})
+        for v in group:
+            until = [("Until then, block Threat ID " + clean(v["signature"]), "ink3", False)] if v["signature"] else []
+            rows.append([[(clean(v["id"]), "ink", True), (v["published"], "ink3", False)],
+                         [(v["severity"].capitalize(), "ink" if light else colors[v["severity"]], False), (str(v["score"] or ""), "ink3", False)],
+                         [(clean(v["title"]), "ink2", False)], [(shorten(clean(v["reason"])), "ink2", False)],
+                         [(clean(v["fixed_in"]) or "See advisory", "ink", True)] + until])
+    intro = "PAN-OS %s compared with %d Palo Alto Networks advisories (data from %s). " % (known["version"], known["compared"], known["data_date"])
+    if known["upgrade_to"]:
+        left = known["left_after_upgrade"]
+        intro += "Upgrading to %s %s. " % (known["upgrade_to"], "clears all of them" if not left else "leaves %d to check" % left)
+    intro += "Details for each: security.paloaltonetworks.com/ followed by the ID."
+    return ("Known vulnerabilities", intro, [{"columns": [("Advisory", 92), ("Severity", 54), ("What it is", 142), ("Why it applies", 138),
+                                                          ("Fixed in", 98)], "rows": rows}] if rows else ["None found for this version."])
+
+
 def pdf_report(report, light=False):
     colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
     items = report["items"]
@@ -517,15 +565,16 @@ def pdf_report(report, light=False):
                   [(i["action"], "ink2", False)], [(i["plan"], "ink2", False)]] for i in items if i["step"] == step["step"]]
     table = {"columns": [("ID", 62), ("Severity", 54), ("Finding", 158), ("Action to resolve", 150), ("Plan", 100)], "rows": rows}
     return report_pdf.build(
-        app="PAN-OS Config Audit", icon="audit", title="Security audit report",
+        app="PAN-OS Config Audit", title="Security audit report",
         facts=[("Firewall", report["hostname"]), ("PAN-OS version", report["version"]), ("Active rules", str(report["active_rules"])),
                ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
         tiles=[(s.capitalize(), sum(i["severity"] == s for i in items), colors[s]) for s in SEVERITIES],
         notes=report["notes"] + [" ".join(CLOSING)],
         sections=[("Findings/Plan", "Work from top to bottom. " + BEFORE, [table] if items else []),
+                  vulnerability_section(report["vulnerabilities"], colors, light),
                   ("Already in place", "", report["in_place"]),
-                  ("Check by hand", "A config file can't show these.", report["manual_checks"])], light=light)
+                  ("Check by hand", "A config file can't show these.", report["manual_checks"], True)], light=light)
 
 
 def main():
@@ -536,6 +585,10 @@ def main():
     parser.add_argument("--fingerprint", help="SHA-256 fingerprint of the firewall's self-signed certificate")
     parser.add_argument("--internet-zone", action="append", metavar="ZONE", help="zone facing the internet (repeatable; default: detected)")
     parser.add_argument("--licenses", metavar="FILE", help="saved output of the CLI command: request license info")
+    parser.add_argument("--vulns", action="store_true", help="check known vulnerabilities (downloads the public advisory list; sends nothing about your firewall)")
+    parser.add_argument("--vuln-data", metavar="FOLDER", help="use this copy of the advisory data instead of downloading it")
+    parser.add_argument("--panos", metavar="VERSION", help="exact version from the Dashboard, such as 11.1.4-h7")
+    parser.add_argument("--model", help="firewall model, such as PA-440")
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument("--pdf", metavar="FILE.pdf", help="also save a PDF report")
     parser.add_argument("--csv", metavar="FILE.csv", help="also save the findings and plan as a spreadsheet")
@@ -543,6 +596,8 @@ def main():
     args = parser.parse_args()
     if bool(args.config) == bool(args.host):
         parser.error("give either a config file or --host")
+    if args.panos and not vulns.parse(args.panos):
+        parser.error("--panos needs a full version, such as 11.1.4 or 11.1.4-h7")
     if args.pdf and not args.pdf.lower().endswith(".pdf"):
         parser.error("the --pdf file name must end in .pdf")
     if args.csv and not args.csv.lower().endswith(".csv"):
@@ -561,7 +616,13 @@ def main():
                 licenses = licensing.from_text(handle.read())
             if not licenses:
                 raise AuditError("No licenses found in %s. Save the output of: request license info" % args.licenses)
-        report = audit(root, args.internet_zone, licenses, info)
+        advisories = None
+        if args.vulns or args.vuln_data:
+            try:
+                advisories = vulns.load(args.vuln_data)
+            except (OSError, ValueError) as exc:
+                print("Could not get the advisory data, so vulnerabilities were not checked: %s" % exc, file=sys.stderr)
+        report = audit(root, args.internet_zone, licenses, info, advisories, args.panos, args.model)
     except (AuditError, OSError) as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2

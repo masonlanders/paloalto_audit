@@ -11,12 +11,13 @@ import sys
 import tempfile
 import threading
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 import audit
 import licensing
+import vulns
 import report_pdf
 
 SAMPLE = pathlib.Path(ROOT, "sample", "config.xml").read_bytes()
@@ -218,6 +219,53 @@ class Licenses(unittest.TestCase):
         self.assertIn("UPDATE-OLD", [i["check"] for i in report["items"]])
 
 
+class Vulnerabilities(unittest.TestCase):
+    """The matching rules were compared with js/match.js in paloalto_vuln. These cover the main cases."""
+
+    def advisory(self, **kw):
+        return dict({"id": "CVE-0000-0001", "title": "PAN-OS: Test", "severity": "HIGH", "baseScore": 8.0, "branches": [
+            {"product": "PAN-OS 11.1", "affected": "< 11.1.4-h9, < 11.1.6-h2", "fixed": ">= 11.1.4-h9, >= 11.1.6-h2"}]}, **kw)
+
+    def status(self, version, answers=None, model="PA-440", **kw):
+        return vulns.evaluate(self.advisory(**kw), vulns.parse(version), model, answers or {})["status"]
+
+    def test_versions(self):
+        self.assertEqual([self.status(v) for v in ("11.1.4", "11.1.4-h9", "11.1.5", "11.1.6-h2", "11.1.7", "12.1.2")],
+                         ["affected", "unaffected", "affected", "unaffected", "unaffected", "unaffected"])
+
+    def test_settings(self):
+        text = "Applies only to firewalls configured with DNS Proxy."
+        self.assertEqual([self.status("11.1.4", {"dnsProxy": a}, configuration=text) for a in (True, False, None)],
+                         ["affected", "not-exposed", "conditional"])
+        portal = "Required: a GlobalProtect portal must be enabled."
+        self.assertEqual(self.status("11.1.4", {"globalprotect": False}, configuration=portal), "not-exposed")
+
+    def test_unknown_model_is_not_ruled_out(self):
+        rows = [{"product": "PAN-OS 11.1", "affected": "< 11.1.6 on PA-7500", "fixed": ">= 11.1.6"}]
+        self.assertEqual([self.status("11.1.4", model=m, branches=rows) for m in (None, "PA-7500", "PA-440")],
+                         ["conditional", "affected", "unaffected"])
+
+    def test_report(self):
+        releases = [{"branch": "11.1", "latest": "11.1.6-h3", "eol": "2020-01-01"}, {"branch": "11.2", "latest": "11.2.9", "eol": (date.today() + timedelta(days=90)).isoformat()},
+                    {"branch": "12.1", "latest": "12.1.5", "eol": "2999-01-01"}]
+        report = audit.audit(audit.parse_xml(SAMPLE), advisories=({"advisories": [self.advisory()]}, releases))
+        items = {i["check"]: i for i in report["items"]}
+        self.assertIn("12.1.5", items["VULN-UPGRADE"]["action"])
+        self.assertEqual(items["VERSION-EOL"]["severity"], "high")
+        self.assertEqual(report["vulnerabilities"]["smallest_upgrade"], "11.1.4-h9")
+        self.assertTrue(any("without a hotfix number" in n for n in report["notes"]))
+        self.assertTrue(audit.pdf_report(report).startswith(b"%PDF-"))
+        exact = audit.audit(audit.parse_xml(SAMPLE), advisories=({"advisories": [self.advisory()]}, []), version="11.1.4-h9")
+        self.assertEqual(exact["vulnerabilities"]["items"], [])
+
+    def test_settings_come_from_the_config(self):
+        root = audit.parse_xml(SAMPLE)
+        answers = vulns.answers_from(root, root.find("devices/entry"), set(), False)
+        self.assertIs(answers["globalprotect"], False)
+        self.assertIs(answers["gpCookies"], False)
+        self.assertIsNone(vulns.answers_from(root, root.find("devices/entry"), set(), True)["globalprotect"])
+
+
 class Plan(unittest.TestCase):
     def setUp(self):
         self.report = audit.audit(audit.parse_xml(SAMPLE))
@@ -257,7 +305,7 @@ class Plan(unittest.TestCase):
 
 class Pdf(unittest.TestCase):
     def build(self, items):
-        return report_pdf.build("App", "audit", "T", [("Name", "x")], [("High", 1, "red")], ["note"], [("Findings", "", items)])
+        return report_pdf.build("App", "T", [("Name", "x")], [("High", 1, "red")], ["note"], [("Findings", "", items)])
 
     def item(self, text):
         return {"tag": "high", "color": "red", "ref": text, "title": text, "rows": [("Where", text)]}

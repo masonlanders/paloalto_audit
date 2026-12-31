@@ -7,40 +7,44 @@ STEPS = {
     1: ("Close what is open to the internet", "Policies > Security, Policies > NAT and Network > Interfaces",
         "Do this first and commit it on its own. It removes the biggest risk with the fewest changes.",
         "From a phone on mobile data, confirm these no longer open."),
-    2: ("Sort out licenses and updates", "Device > Licenses and Device > Dynamic Updates",
+    2: ("Upgrade PAN-OS", "Device > Software",
+        "Export the config and read the release notes first. The firewall reboots, so pick a time when nobody needs the internet.",
+        "Confirm the new version on the Dashboard, then check internet access and VPNs."),
+    3: ("Sort out licenses and updates", "Device > Licenses and Device > Dynamic Updates",
         "Do this before touching security profiles, because they depend on it.",
         "Click Check Now in Dynamic Updates and confirm the newest version installs."),
-    3: ("Lock down admin access and device settings", "Device tab",
+    4: ("Lock down admin access and device settings", "Device tab",
         "Make all of these changes in one visit, then commit once. Add your own address before you limit who can connect.",
         "Stay signed in, and confirm you can sign in from a second browser before you close the first."),
-    4: ("Build the protection profiles", "Objects tab and Network > Network Profiles",
+    5: ("Build the protection profiles", "Objects tab and Network > Network Profiles",
         "Finish the profiles before editing rules, so each rule needs only one edit.",
         "Commit, then watch the Threat log for a few days for anything blocked by mistake."),
-    5: ("Edit the security rules in one pass", "Policies > Security",
+    6: ("Edit the security rules in one pass", "Policies > Security",
         "Open each rule once and fix everything listed for it, then commit once.",
         "Use the internet normally for a day, and look in the Traffic log for anything newly denied."),
-    6: ("Change network and VPN settings", "Network tab",
+    7: ("Change network and VPN settings", "Network tab",
         "Pick a quiet time, because these can briefly drop connections.",
         "Confirm every network and VPN tunnel is back up."),
-    7: ("Bigger projects and cleanup", "Various",
+    8: ("Bigger projects and cleanup", "Various",
         "None of these are urgent. Take them one at a time once the steps above are stable.",
         "Export the config, run the audit again, and compare."),
 }
 PREFIXES = [  # first match wins
     (1, ("MGMT-INTERNET", "RULE-INBOUND", "RULE-REMOTE", "DEFAULT-ALLOW", "NAT-PUBLISHED")),
-    (7, ("RULE-DISABLED", "OBJECTS-", "DECRYPT-", "ZONE-SPLIT", "RULE-DESCRIBE")),
-    (4, ("LICENSE-UNUSED", "PROFILE-", "DNS-", "URL-", "LOG-DEFAULT", "ZONE-PROTECT", "ZONE-TUNE")),
-    (2, ("LICENSE-", "UPDATE-")),
-    (3, ("MGMT-", "ADMIN-", "SYSTEM-", "ALERT-", "TLS-")),
-    (5, ("RULE-", "DEFAULT-", "BLOCK-", "LISTS-")),
-    (6, ("ZONE-", "VPN-")),
+    (2, ("VULN-", "VERSION-")),
+    (8, ("RULE-DISABLED", "OBJECTS-", "DECRYPT-", "ZONE-SPLIT", "RULE-DESCRIBE")),
+    (5, ("LICENSE-UNUSED", "PROFILE-", "DNS-", "URL-", "LOG-DEFAULT", "ZONE-PROTECT", "ZONE-TUNE")),
+    (3, ("LICENSE-", "UPDATE-")),
+    (4, ("MGMT-", "ADMIN-", "SYSTEM-", "ALERT-", "TLS-")),
+    (6, ("RULE-", "DEFAULT-", "BLOCK-", "LISTS-")),
+    (7, ("ZONE-", "VPN-")),
 ]
 
 
 def step_for(check, severity):
     if check == "RULE-ANY" and severity == "critical":
         return 1
-    return next((step for step, starts in PREFIXES if check.startswith(starts)), 7)
+    return next((step for step, starts in PREFIXES if check.startswith(starts)), 8)
 
 
 def build(findings, recommendations):
@@ -74,7 +78,7 @@ def build(findings, recommendations):
                 item["plan"] += " Open this rule once and also fix %s." % ", ".join(same)
             elif len(members) == 1:
                 item["plan"] += " The only item in this step."
-            elif key == 7:
+            elif key == 8:
                 item["plan"] += " Do this one on its own."
             else:
                 item["plan"] += " Do %s %s %s together." % (

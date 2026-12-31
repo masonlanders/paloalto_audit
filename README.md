@@ -37,6 +37,10 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 | Option | Use |
 |---|---|
 | `--internet-zone ZONE` | Name the internet-facing zone if it isn't detected (repeatable) |
+| `--vulns` | Check known vulnerabilities. Downloads the public advisory list from [PAN-OS Advisory Check](https://paloalto.masonlanders.com) and compares it on your computer |
+| `--panos VERSION` | Exact version from the Dashboard, such as `11.1.4-h7`. An exported config may leave out the hotfix |
+| `--model MODEL` | Firewall model, such as `PA-440`, for advisories that affect only some models |
+| `--vuln-data FOLDER` | Use a local copy of the advisory data (the `data` folder of [paloalto_vuln](https://github.com/masonlanders/paloalto_vuln)) |
 | `--licenses FILE` | Saved output of the CLI command `request license info`, to check licenses with an exported config. `--host` reads them itself |
 | `--json` | JSON output |
 | `--pdf FILE.pdf` | Also save a PDF report styled like the website |
@@ -48,6 +52,7 @@ Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (s
 ## What's in the report
 
 - **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, in the order to do them, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
+- **Known vulnerabilities (with `--vulns`):** each advisory that applies, why, and the build that fixes it.
 - **Already in place** and **Check by hand:** good practice found, and things a config file can't show.
 
 IDs are numbered fresh on each run, so finish working from one report before you create the next.
@@ -64,7 +69,7 @@ IDs are numbered fresh on each run, so finish working from one report before you
 
 ## Limits
 
-It looks for common mistakes and can't prove a firewall is secure. It looks at only the main settings in VPN, NAT, decryption and security profiles. Panorama configs aren't supported, and rules pushed from Panorama may be missing. For known vulnerabilities, use the [PAN-OS Advisory Check](https://paloalto.masonlanders.com). To test the firewall from the network, use the [PAN-OS Red Team Check](https://github.com/masonlanders/paloalto_redteam).
+It looks for common mistakes and can't prove a firewall is secure. It looks at only the main settings in VPN, NAT, decryption and security profiles. Panorama configs aren't supported, and rules pushed from Panorama may be missing. To test the firewall from the network, use the [PAN-OS Red Team Check](https://github.com/masonlanders/paloalto_redteam).
 
 ## Development
 
@@ -74,6 +79,8 @@ It looks for common mistakes and can't prove a firewall is secure. It looks at o
 python3 -m unittest discover -s tests
 ```
 
-Rule and setting checks are in `audit.py`, and recommendations are in `hardening.py`, license checks are in `licensing.py`, and the numbering and steps are in `plan.py`. Give each new check a step in `plan.py`. When adding one, add a mistake to `sample/config.xml` or a test for it. Never commit a real config.
+Rule and setting checks are in `audit.py`, and recommendations are in `hardening.py`, license checks are in `licensing.py`, and the numbering and steps are in `plan.py`. Give each new check a step in `plan.py`.
+
+`vulns.py` is a Python version of `js/match.js` in [paloalto_vuln](https://github.com/masonlanders/paloalto_vuln), and `advisory_features.json` is its feature table. If the matching rules change there, change them here too. When adding one, add a mistake to `sample/config.xml` or a test for it. Never commit a real config.
 
 MIT license.

@@ -33,7 +33,8 @@ def some(items, limit=6):
 
 
 def recommend(root, device, internet, rules, out, licenses=None):
-    """rules: active audit.Rule objects. out: findings to add license problems to. Returns (recommendations, things already in place)."""
+    """rules: active audit.Rule objects. out: findings to add license problems to. Returns (recommendations, things already in place,
+    profile types in use or None if unclear)."""
     recs, good = [], []
 
     def add(code, priority, area, title, seen, why, how):
@@ -286,4 +287,4 @@ def recommend(root, device, internet, rules, out, licenses=None):
             add("OBJECTS-UNUSED", OPTIONAL, "Upkeep", "Remove unused address objects", "%d not used anywhere: %s." % (len(unused), some(unused)),
                 "Leftovers make it easier to pick the wrong object in a rule.", "Objects > Addresses: delete the ones you don't need.")
 
-    return recs, good
+    return recs, good, None if unreadable else {t for t in used if used[t]}

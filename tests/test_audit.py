@@ -49,6 +49,16 @@ class SampleConfig(unittest.TestCase):
         xml = SAMPLE.replace(b"<action>allow</action><log-end>no", b"<schedule>weekend</schedule><action>allow</action><log-end>no")
         self.assertNotIn("RULE-SHADOWED", {c for c, _ in checks(xml)})
 
+    def test_panorama_note_needs_a_server(self):
+        def noted(section):
+            xml = SAMPLE.replace(b"<hostname>", section + b"<hostname>", 1)
+            return any("Panorama" in n for n in audit.audit(audit.parse_xml(xml))["notes"])
+        self.assertFalse(noted(b""))
+        self.assertFalse(noted(b"<panorama><local-panorama/></panorama>"))
+        self.assertFalse(noted(b"<panorama><local-panorama><panorama-server/></local-panorama></panorama>"))
+        self.assertTrue(noted(b"<panorama><local-panorama><panorama-server>192.0.2.1</panorama-server></local-panorama></panorama>"))
+        self.assertTrue(noted(b"<panorama-server>192.0.2.1</panorama-server>"))
+
     def test_bad_input(self):
         for xml in (b"<!DOCTYPE x><config/>", b"not xml", b"<other/>", b"<config/>"):
             with self.assertRaises(audit.AuditError):

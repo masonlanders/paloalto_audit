@@ -352,7 +352,9 @@ def audit(root, internet_zones=None):
     rules = sum(check_vsys(v, internet, out) for v in device.findall("vsys/entry"))
     if not rules:
         notes.append("No active security rules were found in this config.")
-    if device.find("deviceconfig/system/panorama") is not None:
+    # An unmanaged firewall can still have an empty <panorama> section, so look for a server address.
+    system = device.find("deviceconfig/system")
+    if system is not None and any(n.tag.startswith("panorama-server") and clean(n.text) for n in system.iter()):
         notes.append("This firewall is managed by Panorama. Rules and settings pushed from Panorama may be missing here.")
     check_management(device, internet, out)
     check_admins(root, out)

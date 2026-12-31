@@ -295,6 +295,23 @@ class Plan(unittest.TestCase):
         self.assertEqual(rows[0][:2], ["ID", "Severity"])
         self.assertEqual(rows[1][3], "'=1+1")
 
+    def test_grade(self):
+        def grade(critical=0, high=0, medium=0, low=0, checked=True):
+            items = [{"severity": s} for s, n in (("critical", critical), ("high", high), ("medium", medium), ("low", low)) for _ in range(n)]
+            return audit.plan.grade(items, checked)[0]
+        self.assertEqual([grade(), grade(medium=5, low=50), grade(medium=6), grade(high=1), grade(high=3), grade(high=4),
+                          grade(critical=1), grade(critical=2)], list("AABCCDDF"))
+        self.assertEqual([grade(checked=False), grade(high=1, checked=False)], ["B", "C"])
+        self.assertEqual(audit.plan.grade([{"severity": "high"}], True)[1], "1 high item to fix")
+        self.assertEqual(self.report["grade"], "D" if sum(i["severity"] == "critical" for i in self.report["items"]) == 1 else "F")
+
+    def test_crowded_cover_stays_above_the_footer(self):
+        c = audit.report_pdf.Canvas("dark")
+        audit.report_pdf.cover(c, "App", "audit", "Security audit report", [("Firewall", "long-name-" * 5)] + [("Fact", "value")] * 5,
+                               [("High", 1, "red")] * 5, ["A note that is long enough to need two lines on the cover page. " * 2] * 4,
+                               ("F", "red", "2 critical items to fix"))
+        self.assertLessEqual(c.y, audit.report_pdf.HEIGHT - audit.report_pdf.BOTTOM)
+
     def test_steps_run_from_most_to_least_severe(self):
         def finding(check, severity):
             return dict(check=check, severity=severity, title=check, where="x", why="", fix="")

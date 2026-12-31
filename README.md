@@ -51,6 +51,16 @@ Exit code: `0` no serious mistakes, `1` at least one critical or high mistake (s
 
 ## What's in the report
 
+- **Overall grade:** a letter on the cover, set by the most serious items left to fix. Low items don't count, and the best grade without the vulnerability check is a B. An A means few common mistakes were found, not that the firewall is secure.
+
+  | Grade | Items left |
+  |---|---|
+  | A | No critical or high, and 5 or fewer medium |
+  | B | No critical or high |
+  | C | 1 to 3 high |
+  | D | 1 critical, or 4 or more high |
+  | F | 2 or more critical |
+
 - **Findings/Plan:** one table with an ID, severity, finding, action and plan for each item. It is grouped into the fewest steps, starting with the step that has the most severe item, and each step says what to check afterwards. IDs run from `PAN-ID-01` in that same order.
 - **Known vulnerabilities:** each advisory that applies, why, and the build that fixes it.
 - **Already in place** and **Check by hand:** good practice found, and things a config file can't show.

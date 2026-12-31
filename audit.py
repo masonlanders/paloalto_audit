@@ -391,7 +391,9 @@ def audit(root, internet_zones=None, licenses=None, system_info=None, advisories
         notes.insert(0, "KNOWN VULNERABILITIES WERE NOT CHECKED. Run again with an internet connection and without --offline.")
     manual = [m for m in hardening.MANUAL_CHECKS if not (licenses and m[0] == "LICENSES")]
     items, steps = plan.build(out, recommendations)
+    letter, reason = plan.grade(items, known is not None)
     return {
+        "grade": letter, "grade_reason": reason,
         "hostname": text(device, "deviceconfig/system/hostname", "unknown"),
         "version": version or "unknown", "vulnerabilities": known,
         "internet_zones": sorted(internet), "active_rules": len(rules), "notes": notes, "items": items, "plan": steps,
@@ -485,6 +487,7 @@ def print_report(report):
     colors = {"critical": "1;31", "high": "31", "medium": "33", "low": "36", "info": "2"}
     use_color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
     print("Firewall: %(hostname)s   PAN-OS: %(version)s   Active rules: %(active_rules)d" % report)
+    print("Overall grade: %(grade)s (%(grade_reason)s)" % report)
     print("Known vulnerabilities: " + vulnerability_count(report["vulnerabilities"]))
     print("Internet zones: " + (", ".join(report["internet_zones"]) or "none recognised"))
     for note in report["notes"]:
@@ -567,6 +570,7 @@ def vulnerability_section(known, colors, light):
 def pdf_report(report, light=False):
     colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
     items = report["items"]
+    grade_color = {"A": "green", "B": "green", "C": "yellow", "D": "orange", "F": "red"}[report["grade"]]
     rows = []
     for step in report["plan"]:
         rows.append({"title": "Step %d: %s" % (step["step"], step["title"]),
@@ -577,13 +581,14 @@ def pdf_report(report, light=False):
     table = {"columns": [("ID", 62), ("Severity", 54), ("Finding", 158), ("Action to resolve", 150), ("Plan", 100)], "rows": rows}
     return report_pdf.build(
         app="PAN-OS Config Audit", icon="audit", title="Security audit report",
+        grade=(report["grade"], grade_color, report["grade_reason"]),
         facts=[("Firewall", report["hostname"]), ("PAN-OS version", report["version"]), ("Active rules", str(report["active_rules"])),
                ("Known vulnerabilities", vulnerability_count(report["vulnerabilities"])),
                ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
         tiles=[(s.capitalize(), sum(i["severity"] == s for i in items), colors[s]) for s in SEVERITIES],
         notes=report["notes"] + [" ".join(CLOSING)],
-        sections=[("Findings/Plan", "Work from top to bottom. " + BEFORE, [table] if items else []),
+        sections=[("Findings/Plan", "Work from top to bottom. " + BEFORE + " How the grade works: " + plan.GRADES, [table] if items else []),
                   vulnerability_section(report["vulnerabilities"], colors, light),
                   ("Already in place", "", report["in_place"]),
                   ("Check by hand", "A config file can't show these.", report["manual_checks"], True)], light=light)

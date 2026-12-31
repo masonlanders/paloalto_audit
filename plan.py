@@ -41,6 +41,23 @@ PREFIXES = [  # first match wins
 ]
 
 
+GRADES = ("A: no critical or high items, and 5 or fewer medium. B: no critical or high items. C: 1 to 3 high. "
+          "D: 1 critical, or 4 or more high. F: 2 or more critical.")
+
+
+def grade(items, vulnerabilities_checked):
+    """Return (letter, reason). Low and info items don't count."""
+    count = {s: sum(i["severity"] == s for i in items) for s in ORDER}
+    critical, high, medium = count["critical"], count["high"], count["medium"]
+    parts = ["%d %s" % (count[s], s) for s in ("critical", "high") if count[s]]
+    reason = "%s item%s to fix" % (" and ".join(parts), "" if critical + high == 1 else "s")
+    if critical or high:
+        return ("F" if critical > 1 else "D" if critical or high > 3 else "C"), reason
+    if not vulnerabilities_checked:
+        return "B", "No critical or high items, but known vulnerabilities weren't checked"
+    return ("B" if medium > 5 else "A"), "No critical or high items, and %d medium" % medium
+
+
 def step_for(check, severity):
     if check == "RULE-ANY" and severity == "critical":
         return 1

@@ -30,13 +30,23 @@ jobs:
 
       # Publish only the site itself: no tests, workflow files or .git.
       - name: Stage site
+        env:
+          ADVISORIES: 2220a5f224ce3026003e12375961511170d1c410b6d17884dd62dbfd4efa57ce
         run: |
           mkdir _site
           cp -r index.html CNAME css js img _site/
-          # Build the sample report from made-up data.
-          # Exit code 1 only means the sample has serious findings, which it should.
-          python3 audit.py sample/config.xml --licenses sample/licenses.txt --model PA-440 --pdf _site/sample-report.pdf > /dev/null || [ $? -eq 1 ]
-          chmod 644 _site/sample-report.pdf
+          # Build the sample reports from made-up data. The advisory list is pinned to one commit, so
+          # the grades always match the pictures on the site. To refresh: change ADVISORIES, then the pictures.
+          mkdir "$RUNNER_TEMP/advisories"
+          for f in advisories.json releases.json; do
+            curl -fsS --retry 3 -o "$RUNNER_TEMP/advisories/$f" "https://raw.githubusercontent.com/masonlanders/paloalto_vuln/$ADVISORIES/data/$f"
+          done
+          # Exit code 1 only means the first sample has serious findings, which it should.
+          python3 audit.py sample/config.xml --licenses sample/licenses.txt --model PA-440 --vuln-data "$RUNNER_TEMP/advisories" --pdf _site/sample-report.pdf > poor.txt || [ $? -eq 1 ]
+          python3 audit.py sample/config-good.xml --licenses sample/licenses-good.txt --model PA-440 --panos 12.1.11-h2 --vuln-data "$RUNNER_TEMP/advisories" --pdf _site/sample-report-good.pdf > good.txt
+          grep -q "^Overall grade: D" poor.txt
+          grep -q "^Overall grade: A" good.txt
+          chmod 644 _site/*.pdf
           # Stamp asset URLs with this commit so browsers fetch new CSS/JS after each deploy.
           sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" _site/index.html
 

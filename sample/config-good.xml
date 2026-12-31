@@ -1,0 +1,100 @@
+<?xml version="1.0"?>
+<!-- Made-up firewall that is set up well. No real addresses, names or credentials. -->
+<config version="12.1.0" detail-version="12.1.11-h2">
+  <mgt-config>
+    <users>
+      <entry name="casey"><authentication-profile>saml-mfa</authentication-profile><permissions><role-based><superuser>yes</superuser></role-based></permissions></entry>
+    </users>
+    <password-complexity><enabled>yes</enabled></password-complexity>
+  </mgt-config>
+  <shared>
+    <log-settings>
+      <system><match-list><entry name="important"><send-syslog><member>syslog</member></send-syslog></entry></match-list></system>
+      <profiles><entry name="default"/></profiles>
+    </log-settings>
+    <profiles>
+      <spyware><entry name="home-spyware"><botnet-domains>
+        <lists><entry name="default-paloalto-dns"><action><sinkhole/></action></entry></lists>
+        <dns-security-categories><entry name="pan-dns-sec-malware"><action>sinkhole</action></entry></dns-security-categories>
+      </botnet-domains></entry></spyware>
+      <url-filtering><entry name="home-web"><block>
+        <member>malware</member><member>phishing</member><member>command-and-control</member><member>ransomware</member><member>grayware</member>
+      </block></entry></url-filtering>
+    </profiles>
+    <profile-group><entry name="default">
+      <virus><member>home-antivirus</member></virus><spyware><member>home-spyware</member></spyware>
+      <vulnerability><member>strict</member></vulnerability><url-filtering><member>home-web</member></url-filtering>
+      <file-blocking><member>strict file blocking</member></file-blocking><wildfire-analysis><member>home-wildfire</member></wildfire-analysis>
+    </entry></profile-group>
+  </shared>
+  <devices><entry name="localhost.localdomain">
+    <deviceconfig>
+      <system>
+        <hostname>sample-firewall-2</hostname>
+        <permitted-ip><entry name="192.168.10.5"/></permitted-ip>
+        <service><disable-http>yes</disable-http><disable-telnet>yes</disable-telnet></service>
+        <ntp-servers><primary-ntp-server><ntp-server-address>pool.ntp.org</ntp-server-address></primary-ntp-server></ntp-servers>
+        <update-schedule>
+          <threats><recurring><hourly><action>download-and-install</action></hourly></recurring></threats>
+          <anti-virus><recurring><daily><action>download-and-install</action></daily></recurring></anti-virus>
+          <wildfire><recurring><real-time/></recurring></wildfire>
+        </update-schedule>
+      </system>
+      <setting><management><idle-timeout>10</idle-timeout>
+        <admin-lockout><failed-attempts>5</failed-attempts><lockout-time>30</lockout-time></admin-lockout></management></setting>
+    </deviceconfig>
+    <network>
+      <profiles>
+        <interface-management-profile><entry name="ping-only"><ping>yes</ping></entry></interface-management-profile>
+        <zone-protection-profile><entry name="internet-protect">
+          <flood><tcp-syn><enable>yes</enable></tcp-syn></flood><scan><entry name="8001"><action><alert/></action></entry></scan>
+          <discard-ip-spoof>yes</discard-ip-spoof>
+        </entry></zone-protection-profile>
+      </profiles>
+      <interface><ethernet>
+        <entry name="ethernet1/1"><layer3><dhcp-client><enable>yes</enable></dhcp-client></layer3></entry>
+        <entry name="ethernet1/2"><layer3><ip><entry name="192.168.10.1/24"/></ip><interface-management-profile>ping-only</interface-management-profile></layer3></entry>
+        <entry name="ethernet1/3"><layer3><ip><entry name="192.168.20.1/24"/></ip></layer3></entry>
+        <entry name="ethernet1/4"><layer3><ip><entry name="192.168.30.1/24"/></ip></layer3></entry>
+      </ethernet></interface>
+    </network>
+    <vsys><entry name="vsys1">
+      <zone>
+        <entry name="ISP"><network><zone-protection-profile>internet-protect</zone-protection-profile><layer3><member>ethernet1/1</member></layer3></network></entry>
+        <entry name="LAN"><network><layer3><member>ethernet1/2</member></layer3></network></entry>
+        <entry name="Guest"><network><layer3><member>ethernet1/3</member></layer3></network></entry>
+        <entry name="Smart-home"><network><layer3><member>ethernet1/4</member></layer3></network></entry>
+      </zone>
+      <rulebase>
+        <security><rules>
+          <entry name="Block known bad addresses">
+            <description>Built-in lists of malicious addresses</description>
+            <from><member>any</member></from><to><member>ISP</member></to>
+            <source><member>any</member></source><destination><member>panw-known-ip-list</member><member>panw-highrisk-ip-list</member><member>panw-bulletproof-ip-list</member></destination>
+            <application><member>any</member></application><service><member>any</member></service>
+            <action>deny</action><log-setting>default</log-setting>
+          </entry>
+          <entry name="LAN to internet">
+            <description>Web access for trusted computers</description>
+            <from><member>LAN</member></from><to><member>ISP</member></to>
+            <source><member>any</member></source><destination><member>any</member></destination>
+            <application><member>ssl</member><member>web-browsing</member><member>dns</member></application>
+            <service><member>application-default</member></service>
+            <action>allow</action><log-setting>default</log-setting>
+            <profile-setting><group><member>default</member></group></profile-setting>
+          </entry>
+          <entry name="Guest and smart home to internet">
+            <description>Internet only, with no path to the LAN</description>
+            <from><member>Guest</member><member>Smart-home</member></from><to><member>ISP</member></to>
+            <source><member>any</member></source><destination><member>any</member></destination>
+            <application><member>ssl</member><member>web-browsing</member><member>dns</member></application>
+            <service><member>application-default</member></service>
+            <action>allow</action><log-setting>default</log-setting>
+            <profile-setting><group><member>default</member></group></profile-setting>
+          </entry>
+        </rules></security>
+        <default-security-rules><rules><entry name="interzone-default"><action>deny</action><log-end>yes</log-end></entry></rules></default-security-rules>
+      </rulebase>
+    </entry></vsys>
+  </entry></devices>
+</config>

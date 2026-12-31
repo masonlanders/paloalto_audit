@@ -419,9 +419,19 @@ def check(data, releases, version, model, answers, out, today=None, reach=None):
             how = "Upgrade to PAN-OS %s, the lowest build that clears the most of them." % fmt(smallest)
         else:
             how = "No fixed build is listed yet. Follow the workarounds in each advisory."
-        out.add(worst[0]["severity"] if affected else "medium", "VULN-UPGRADE",
-                "%d known vulnerabilities affect PAN-OS %s" % (len(affected), fmt(v)) if len(affected) != 1 else "1 known vulnerability affects PAN-OS %s" % fmt(v),
-                "Device > Software", why, how + " Back up first, read the release notes, and plan for a reboot. See the Known vulnerabilities page.")
+        number = len(worst)
+        noun = "%d known vulnerabilit%s" % (number, "y" if number == 1 else "ies")
+        if affected:
+            title = "%s affect%s PAN-OS %s" % (noun, "s" if number == 1 else "", fmt(v))
+        else:
+            title = "%s to check on PAN-OS %s" % (noun, fmt(v))
+            better = target or smallest
+            how = "Look up each one on the Known vulnerabilities page and compare it with your settings. If one applies, " + (
+                "upgrade to PAN-OS %s, or follow" % fmt(better) if better else "follow") + " the workaround in its advisory."
+        if affected:
+            how += " Back up first, read the release notes, and plan for a reboot. See the Known vulnerabilities page."
+        out.add(worst[0]["severity"] if affected else "medium", "VULN-UPGRADE" if affected else "VULN-CHECK", title,
+                "Device > Software" if affected else "See the Known vulnerabilities page", why, how)
     if own and own.get("eol"):
         days = (date.fromisoformat(own["eol"]) - today).days
         if days <= 180:

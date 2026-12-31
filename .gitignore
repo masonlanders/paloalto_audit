@@ -4,9 +4,11 @@ __pycache__/
 # Never commit a real firewall config or report.
 *.xml
 !sample/config.xml
+!sample/config-good.xml
 *.json
 *.pdf
 licenses*.txt
 !sample/licenses.txt
+!sample/licenses-good.txt
 *.csv
 !advisory_features.json

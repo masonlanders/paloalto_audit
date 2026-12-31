@@ -15,8 +15,8 @@
         <entry name="ping-only"><ping>yes</ping></entry>
       </interface-management-profile></profiles>
       <interface><ethernet>
-        <entry name="ethernet1/1"><layer3><dhcp-client><enable>yes</enable></dhcp-client><interface-management-profile>allow-mgmt</interface-management-profile></layer3></entry>
-        <entry name="ethernet1/2"><layer3><ip><entry name="192.168.10.1/24"/></ip><interface-management-profile>ping-only</interface-management-profile></layer3></entry>
+        <entry name="ethernet1/1"><layer3><dhcp-client><enable>yes</enable></dhcp-client><interface-management-profile>ping-only</interface-management-profile></layer3></entry>
+        <entry name="ethernet1/2"><layer3><ip><entry name="192.168.10.1/24"/></ip><interface-management-profile>allow-mgmt</interface-management-profile></layer3></entry>
         <entry name="ethernet1/3"><layer3><ip><entry name="192.168.20.1/24"/></ip></layer3></entry>
       </ethernet></interface>
     </network>

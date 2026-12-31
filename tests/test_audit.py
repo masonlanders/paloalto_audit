@@ -11,6 +11,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from datetime import date, timedelta
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
@@ -20,7 +21,8 @@ import licensing
 import vulns
 import report_pdf
 
-SAMPLE = pathlib.Path(ROOT, "sample", "config.xml").read_bytes()
+# The sample, with one more mistake: admin access on the internet interface.
+SAMPLE = pathlib.Path(ROOT, "sample", "config.xml").read_bytes().replace(b">ping-only</interface", b">allow-mgmt</interface", 1)
 
 
 def checks(xml, zones=None):
@@ -311,6 +313,20 @@ class Plan(unittest.TestCase):
                                [("High", 1, "red")] * 5, ["A note that is long enough to need two lines on the cover page. " * 2] * 4,
                                ("F", "red", "2 critical items to fix"))
         self.assertLessEqual(c.y, audit.report_pdf.HEIGHT - audit.report_pdf.BOTTOM)
+
+    def test_good_sample_has_few_items(self):
+        good = audit.audit(audit.parse_xml(pathlib.Path(ROOT, "sample", "config-good.xml").read_bytes()),
+                           licenses=audit.licensing.from_text(pathlib.Path(ROOT, "sample", "licenses-good.txt").read_text()))
+        self.assertEqual([i["check"] for i in good["items"] if i["severity"] != "low"], [])
+
+    def test_only_vulnerabilities_to_check(self):
+        out = audit.Findings()
+        advisory = {"id": "CVE-1", "title": "T", "severity": "HIGH"}
+        result = {"status": "depends", "reason": "", "row": {}}
+        with unittest.mock.patch.object(vulns, "evaluate", return_value=result), \
+                unittest.mock.patch.object(vulns, "OPEN", {"depends"}), unittest.mock.patch.object(vulns, "fixed_builds", return_value=[]):
+            vulns.check({"advisories": [advisory]}, [], "12.1.4", "", {}, out)
+        self.assertEqual((out[0]["severity"], out[0]["title"]), ("medium", "1 known vulnerability to check on PAN-OS 12.1.4"))
 
     def test_steps_run_from_most_to_least_severe(self):
         def finding(check, severity):

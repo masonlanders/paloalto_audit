@@ -28,9 +28,13 @@ STEPS = {
     8: ("Bigger projects and cleanup", "Various",
         "These take longer. Take them one at a time, and let each one settle before the next.",
         "Export the config, run the audit again, and compare."),
+    9: ("Look up the vulnerabilities that depend on your settings", "Known vulnerabilities page of this report",
+        "Your version is on these advisories' lists, but the config can't show whether they apply.",
+        "Note the ones you ruled out, so you can skip them next time."),
 }
 PREFIXES = [  # first match wins
     (1, ("MGMT-INTERNET", "RULE-INBOUND", "RULE-REMOTE", "DEFAULT-ALLOW", "NAT-PUBLISHED")),
+    (9, ("VULN-CHECK",)),
     (2, ("VULN-", "VERSION-")),
     (8, ("RULE-DISABLED", "OBJECTS-", "DECRYPT-", "ZONE-SPLIT", "RULE-DESCRIBE")),
     (5, ("LICENSE-UNUSED", "PROFILE-", "DNS-", "URL-", "LOG-DEFAULT", "ZONE-PROTECT", "ZONE-TUNE")),

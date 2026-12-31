@@ -1,0 +1,21 @@
+Made-up license details for the second sample report.
+
+License entry:
+Feature: Advanced Threat Prevention
+Expires: Never
+Expired?: no
+
+License entry:
+Feature: Advanced WildFire License
+Expires: Never
+Expired?: no
+
+License entry:
+Feature: Advanced URL Filtering
+Expires: Never
+Expired?: no
+
+License entry:
+Feature: DNS Security
+Expires: Never
+Expired?: no

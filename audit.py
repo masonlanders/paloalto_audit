@@ -2,6 +2,7 @@
 """Read-only security audit of a PAN-OS firewall configuration.
 
   python3 audit.py sample/config.xml                 audit an exported config file
+  python3 audit.py sample/config.xml --pdf out.pdf   also save a PDF report
   python3 audit.py --host 192.168.1.1                read the running config over the API
   python3 audit.py --host 192.168.1.1 --user audit   same, signing in instead of using a key
 
@@ -19,7 +20,12 @@ import ssl
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
+from datetime import datetime
 
+import report_pdf
+
+CLOSING = ["These checks cover common mistakes, not everything. A short list does not prove the firewall is secure.",
+           "Check the PAN-OS version for known vulnerabilities: https://paloalto.masonlanders.com"]
 SEVERITIES = ["critical", "high", "medium", "low", "info"]
 INTERNET_NAME = re.compile(r"untrust|outside|internet|external|(^|[-_ ])wan([-_ ]|\d|$)", re.I)
 RISKY_APPS = {
@@ -427,8 +433,23 @@ def print_report(report):
             label = "\033[%sm%s\033[0m" % (colors[f["severity"]], label)
         print("[%s] %s (%s)\n  Where: %s\n  Why:   %s\n  Fix:   %s\n" % (
             label, f["title"], f["check"], f["where"], f["why"], f["fix"]))
-    print("These checks cover common mistakes, not everything. A short list does not prove the firewall is secure.")
-    print("Check the PAN-OS version for known vulnerabilities: https://paloalto.masonlanders.com")
+    for line in CLOSING:
+        print(line)
+
+
+def pdf_report(report, light=False):
+    colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
+    found = report["findings"]
+    return report_pdf.build(
+        app="PAN-OS Config Audit", icon="audit", title="Audit report: " + report["hostname"],
+        facts=[("PAN-OS", report["version"]), ("Active rules", str(report["active_rules"])),
+               ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
+               ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
+        tiles=[(s.capitalize(), sum(f["severity"] == s for f in found), colors[s]) for s in SEVERITIES],
+        notes=report["notes"], heading="Findings",
+        items=[{"tag": f["severity"], "color": colors[f["severity"]], "ref": f["check"], "title": f["title"],
+                "rows": [("Where", f["where"]), ("Why", f["why"]), ("Fix", f["fix"])]} for f in found],
+        closing=CLOSING, light=light)
 
 
 def main():
@@ -439,9 +460,13 @@ def main():
     parser.add_argument("--fingerprint", help="SHA-256 fingerprint of the firewall's self-signed certificate")
     parser.add_argument("--internet-zone", action="append", metavar="ZONE", help="zone facing the internet (repeatable; default: detected)")
     parser.add_argument("--json", action="store_true", help="print JSON")
+    parser.add_argument("--pdf", metavar="FILE.pdf", help="also save a PDF report")
+    parser.add_argument("--pdf-light", action="store_true", help="use a light background in the PDF, better for printing")
     args = parser.parse_args()
     if bool(args.config) == bool(args.host):
         parser.error("give either a config file or --host")
+    if args.pdf and not args.pdf.lower().endswith(".pdf"):
+        parser.error("the --pdf file name must end in .pdf")
     try:
         if args.host:
             root = fetch_config(args.host, args.user, args.fingerprint)
@@ -456,6 +481,13 @@ def main():
         print(json.dumps(report, indent=2))
     else:
         print_report(report)
+    if args.pdf:
+        try:
+            report_pdf.write_private(args.pdf, pdf_report(report, args.pdf_light))
+        except OSError as exc:
+            print("Could not save the PDF: %s" % exc, file=sys.stderr)
+            return 2
+        print("Saved PDF report: " + args.pdf, file=sys.stderr)
     # 1 when something serious was found, so it can fail a scheduled job.
     return 1 if any(f["severity"] in ("critical", "high") for f in report["findings"]) else 0
 

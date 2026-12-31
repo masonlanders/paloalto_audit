@@ -36,6 +36,8 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 |---|---|
 | `--internet-zone ZONE` | Name the internet-facing zone if it isn't detected (repeatable) |
 | `--json` | JSON output |
+| `--pdf FILE.pdf` | Also save a PDF report styled like the website |
+| `--pdf-light` | Light background in the PDF, better for printing |
 
 Exit code: `0` nothing critical or high, `1` critical or high findings, `2` the audit could not run.
 
@@ -54,6 +56,8 @@ Exit code: `0` nothing critical or high, `1` critical or high findings, `2` the 
 It looks for common mistakes and can't prove a firewall is secure. It doesn't read NAT, decryption, VPN settings or the contents of security profiles. Panorama configs aren't supported, and rules pushed from Panorama may be missing. For known vulnerabilities, use the [PAN-OS Advisory Check](https://paloalto.masonlanders.com). To test the firewall from the network, use the [PAN-OS Red Team Check](https://github.com/masonlanders/paloalto_redteam).
 
 ## Development
+
+`report_pdf.py` is shared by both projects. Keep the two copies identical.
 
 ```sh
 python3 -m unittest discover -s tests

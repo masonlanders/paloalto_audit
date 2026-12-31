@@ -5,3 +5,4 @@ __pycache__/
 *.xml
 !sample/config.xml
 *.json
+*.pdf

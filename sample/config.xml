@@ -1,0 +1,59 @@
+<?xml version="1.0"?>
+<!-- Made-up firewall with deliberate mistakes. No real addresses, names or credentials. -->
+<config version="11.1.0" detail-version="11.1.4">
+  <mgt-config><users>
+    <entry name="admin"><permissions><role-based><superuser>yes</superuser></role-based></permissions></entry>
+  </users></mgt-config>
+  <devices><entry name="localhost.localdomain">
+    <deviceconfig><system>
+      <hostname>demo-fw</hostname>
+      <service><disable-http>no</disable-http><disable-telnet>yes</disable-telnet></service>
+    </system></deviceconfig>
+    <network>
+      <profiles><interface-management-profile>
+        <entry name="allow-mgmt"><https>yes</https><ssh>yes</ssh><ping>yes</ping></entry>
+        <entry name="ping-only"><ping>yes</ping></entry>
+      </interface-management-profile></profiles>
+      <interface><ethernet>
+        <entry name="ethernet1/1"><layer3><dhcp-client><enable>yes</enable></dhcp-client><interface-management-profile>allow-mgmt</interface-management-profile></layer3></entry>
+        <entry name="ethernet1/2"><layer3><ip><entry name="192.168.10.1/24"/></ip><interface-management-profile>ping-only</interface-management-profile></layer3></entry>
+        <entry name="ethernet1/3"><layer3><ip><entry name="192.168.20.1/24"/></ip></layer3></entry>
+      </ethernet></interface>
+    </network>
+    <vsys><entry name="vsys1">
+      <zone>
+        <entry name="ISP"><network><layer3><member>ethernet1/1</member></layer3></network></entry>
+        <entry name="LAN"><network><layer3><member>ethernet1/2</member></layer3></network></entry>
+        <entry name="Guest"><network><layer3><member>ethernet1/3</member></layer3></network></entry>
+      </zone>
+      <rulebase><security><rules>
+        <entry name="Remote desktop">
+          <from><member>ISP</member></from><to><member>LAN</member></to>
+          <source><member>any</member></source><destination><member>home-pc</member></destination>
+          <application><member>ms-rdp</member></application><service><member>application-default</member></service>
+          <action>allow</action>
+        </entry>
+        <entry name="Guest temp fix">
+          <from><member>Guest</member></from><to><member>LAN</member></to>
+          <source><member>any</member></source><destination><member>any</member></destination>
+          <application><member>any</member></application><service><member>any</member></service>
+          <action>allow</action><log-end>no</log-end>
+        </entry>
+        <entry name="Block guest to LAN">
+          <from><member>Guest</member></from><to><member>LAN</member></to>
+          <source><member>any</member></source><destination><member>any</member></destination>
+          <application><member>any</member></application><service><member>any</member></service>
+          <action>deny</action>
+        </entry>
+        <entry name="LAN web">
+          <from><member>LAN</member></from><to><member>ISP</member></to>
+          <source><member>any</member></source><destination><member>any</member></destination>
+          <application><member>ssl</member><member>web-browsing</member><member>dns</member></application>
+          <service><member>application-default</member></service>
+          <action>allow</action><log-setting>to-syslog</log-setting>
+          <profile-setting><group><member>default-protect</member></group></profile-setting>
+        </entry>
+      </rules></security></rulebase>
+    </entry></vsys>
+  </entry></devices>
+</config>

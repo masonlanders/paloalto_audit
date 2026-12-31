@@ -1,0 +1,7 @@
+.DS_Store
+_site/
+__pycache__/
+# Never commit a real firewall config or report.
+*.xml
+!sample/config.xml
+*.json

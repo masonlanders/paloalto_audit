@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""Read-only security audit of a PAN-OS firewall configuration.
+
+  python3 audit.py sample/config.xml                 audit an exported config file
+  python3 audit.py --host 192.168.1.1                read the running config over the API
+  python3 audit.py --host 192.168.1.1 --user audit   same, signing in instead of using a key
+
+Standard library only. It never sends a command that changes the firewall.
+Not affiliated with Palo Alto Networks.
+"""
+import argparse
+import getpass
+import hashlib
+import http.client
+import json
+import os
+import re
+import ssl
+import sys
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+SEVERITIES = ["critical", "high", "medium", "low", "info"]
+INTERNET_NAME = re.compile(r"untrust|outside|internet|external|(^|[-_ ])wan([-_ ]|\d|$)", re.I)
+RISKY_APPS = {
+    "ms-rdp", "ssh", "telnet", "ftp", "tftp", "vnc", "ms-ds-smb", "ms-ds-smbv1", "ms-ds-smbv2",
+    "ms-ds-smbv3", "netbios-ss", "mssql-db", "mysql", "postgres", "snmp", "snmpv1", "snmpv2", "ldap",
+}
+
+
+class AuditError(Exception):
+    """A problem to show the user without a traceback."""
+
+
+# ---------- reading XML ----------
+
+def parse_xml(data):
+    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+        raise AuditError("The XML contains a DOCTYPE or ENTITY, which PAN-OS configs never do. Refusing to parse it.")
+    try:
+        return ET.fromstring(data)
+    except ET.ParseError as exc:
+        raise AuditError("That is not valid XML: %s" % exc)
+
+
+def clean(value):
+    """Names go to a terminal, so drop control characters."""
+    return "".join(c for c in (value or "").strip() if c.isprintable())
+
+
+def members(node, path):
+    """Values of a <member> list, or of a single plain value."""
+    found = node.find(path)
+    if found is None:
+        return []
+    listed = [clean(m.text) for m in found.findall("member")]
+    if listed:
+        return listed
+    return [clean(found.text)] if clean(found.text) else []
+
+
+def text(node, path, default=""):
+    return clean(node.findtext(path)) or default
+
+
+# ---------- model ----------
+
+class Rule:
+    def __init__(self, entry, vsys):
+        self.name = clean(entry.get("name"))
+        self.vsys = vsys
+        self.src_zones = members(entry, "from") or ["any"]
+        self.dst_zones = members(entry, "to") or ["any"]
+        self.src = members(entry, "source") or ["any"]
+        self.dst = members(entry, "destination") or ["any"]
+        self.apps = members(entry, "application") or ["any"]
+        self.services = members(entry, "service") or ["any"]
+        self.users = members(entry, "source-user") or ["any"]
+        self.categories = members(entry, "category") or ["any"]
+        self.action = text(entry, "action", "allow")
+        self.type = text(entry, "rule-type", "universal")
+        self.disabled = text(entry, "disabled") == "yes"
+        self.log_end = text(entry, "log-end", "yes") == "yes"
+        self.log_start = text(entry, "log-start") == "yes"
+        self.log_setting = text(entry, "log-setting")
+        self.negated = "yes" in (text(entry, "negate-source"), text(entry, "negate-destination"))
+        # Conditions this script does not model. Rules using them are left out of the overlap check.
+        self.conditional = self.negated or self.type != "universal" or any(
+            [v for v in members(entry, p) if v not in ("any", "no")]
+            for p in ("schedule", "source-hip", "destination-hip", "hip-profiles"))
+        group = [g for g in members(entry, "profile-setting/group") if g.lower() != "none"]
+        profiles = entry.find("profile-setting/profiles")
+        self.has_profiles = bool(group) or (profiles is not None and any(
+            [m for m in members(p, ".") if m.lower() != "none"] for p in profiles))
+
+    @property
+    def where(self):
+        return "%s, rule '%s'" % (self.vsys, self.name)
+
+
+class Findings(list):
+    def add(self, severity, check, title, where, why, fix):
+        self.append({"severity": severity, "check": check, "title": title, "where": where, "why": why, "fix": fix})
+
+
+def is_any(values):
+    return "any" in values
+
+
+def covers(earlier, later):
+    return is_any(earlier) or (not is_any(later) and set(later) <= set(earlier))
+
+
+# ---------- checks ----------
+
+def interface_nodes(device):
+    """Yield (name, settings node) for every layer 3 interface and subinterface."""
+    root = device.find("network/interface")
+    if root is None:
+        return
+    for kind in ("ethernet", "aggregate-ethernet"):
+        for entry in root.findall(kind + "/entry"):
+            layer3 = entry.find("layer3")
+            if layer3 is not None:
+                yield clean(entry.get("name")), layer3
+                for unit in layer3.findall("units/entry"):
+                    yield clean(unit.get("name")), unit
+    for kind in ("vlan", "loopback", "tunnel"):
+        for unit in root.findall(kind + "/units/entry"):
+            yield clean(unit.get("name")), unit
+
+
+def internet_interfaces(device):
+    """Interfaces that carry a default route, whether static or from DHCP/PPPoE."""
+    found = set()
+    for path in ("network/virtual-router/entry/routing-table/ip/static-route/entry",
+                 "network/logical-router/entry/vrf/entry/routing-table/ip/static-route/entry"):
+        for route in device.findall(path):
+            if text(route, "destination") == "0.0.0.0/0" and text(route, "interface"):
+                found.add(text(route, "interface"))
+    for name, node in interface_nodes(device):
+        dhcp = node.find("dhcp-client")
+        if dhcp is not None and text(dhcp, "enable", "yes") == "yes" and text(dhcp, "create-default-route", "yes") == "yes":
+            found.add(name)
+        if text(node, "pppoe/enable") == "yes":
+            found.add(name)
+    return found
+
+
+def find_internet_zones(device, chosen):
+    if chosen:
+        return set(chosen)
+    by_route = internet_interfaces(device)
+    zones = set()
+    for zone in device.findall("vsys/entry/zone/entry"):
+        name = clean(zone.get("name"))
+        if INTERNET_NAME.search(name) or by_route & set(members(zone, "network/layer3")):
+            zones.add(name)
+    return zones
+
+
+def check_rule(rule, internet, out):
+    if rule.action != "allow":
+        return
+    from_internet = is_any(rule.src_zones) or bool(internet & set(rule.src_zones))
+    to_inside = is_any(rule.dst_zones) or bool(set(rule.dst_zones) - internet)
+    inbound = from_internet and to_inside and rule.type != "intrazone"
+    any_traffic = is_any(rule.apps) and is_any(rule.services)
+    any_address = is_any(rule.src) and is_any(rule.dst)
+    restricted = not (is_any(rule.users) and is_any(rule.categories)) or rule.conditional
+    broad = False
+
+    if any_traffic and any_address and not restricted:
+        broad = True
+        if inbound:
+            out.add("critical", "RULE-ANY", "Allows anything in from the internet", rule.where,
+                    "Any address on the internet side can use any application and port to reach zones behind the firewall.",
+                    "Delete the rule, or limit it to the exact destination, application and service that must be public.")
+        else:
+            out.add("high" if set(rule.dst_zones) - internet else "medium", "RULE-ANY",
+                    "Allows any traffic between its zones", rule.where,
+                    "Every address, application and port is allowed, so a compromised device can use this path freely.",
+                    "List the applications that are really used (check the Traffic log) and set service to application-default.")
+    elif inbound and is_any(rule.src) and is_any(rule.apps):
+        broad = True
+        out.add("high", "RULE-INBOUND", "Inbound rule does not name an application", rule.where,
+                "Internet sources can use any application on the allowed ports, so App-ID is not limiting anything.",
+                "Set the application to the published service and use application-default.")
+
+    risky = sorted(RISKY_APPS & set(rule.apps))
+    if inbound and is_any(rule.src) and risky:
+        out.add("high", "RULE-REMOTE", "Risky service open to the internet: " + ", ".join(risky), rule.where,
+                "These services are scanned constantly and are a common way in through guessed or stolen passwords.",
+                "Remove the rule and reach the service through GlobalProtect with multi-factor sign-in.")
+
+    if not rule.has_profiles:
+        out.add("high" if inbound else "medium", "RULE-PROFILES", "No security profiles on an allow rule", rule.where,
+                "Traffic matching this rule is not checked for exploits, malware or malicious sites.",
+                "Attach a security profile group (needs the matching subscriptions).")
+    if not rule.log_end:
+        out.add("medium", "RULE-LOG", "Session logging is off", rule.where,
+                "Allowed traffic leaves no record at session end, so you could not trace an incident through this rule.",
+                "Turn on Log at Session End.")
+    if not broad and is_any(rule.services) and not is_any(rule.apps):
+        out.add("low", "RULE-SERVICE", "Named applications allowed on any port", rule.where,
+                "The applications can run on ports they don't normally use, which makes evasion easier.",
+                "Set service to application-default unless the app needs a custom port.")
+    if not broad and is_any(rule.apps) and not is_any(rule.services):
+        out.add("low", "RULE-APP", "Rule filters by port only", rule.where,
+                "Any application can use the allowed ports.", "Name the applications you expect on this rule.")
+
+
+def check_overlap(rules, out):
+    """Flag a rule that can never match because one earlier rule covers all of it."""
+    for i, later in enumerate(rules):
+        if later.conditional:
+            continue
+        for earlier in rules[:i]:
+            if earlier.conditional or not all(covers(getattr(earlier, f), getattr(later, f)) for f in (
+                    "src_zones", "dst_zones", "src", "dst", "apps", "services", "users", "categories")):
+                continue
+            conflict = (earlier.action == "allow") != (later.action == "allow")
+            out.add("medium" if conflict else "low", "RULE-SHADOWED", "Rule never matches", later.where,
+                    "Rule '%s' is above it and already matches all of the same traffic%s." % (
+                        earlier.name, " with the opposite effect" if conflict else ""),
+                    "Move it above '%s', or delete it if it isn't needed." % earlier.name)
+            break
+
+
+def check_vsys(vsys, internet, out):
+    name = clean(vsys.get("name"))
+    rules = [Rule(e, name) for e in vsys.findall("rulebase/security/rules/entry")]
+    active = [r for r in rules if not r.disabled]
+    for rule in active:
+        check_rule(rule, internet, out)
+    check_overlap(active, out)
+
+    unforwarded = [r.name for r in active if (r.log_end or r.log_start) and not r.log_setting]
+    if unforwarded:
+        out.add("low", "RULE-FORWARD", "%d rule(s) don't forward logs" % len(unforwarded),
+                "%s: %s" % (name, ", ".join(unforwarded)),
+                "Logs exist only on the firewall. They roll over when storage fills and could be lost with the device.",
+                "Attach a log forwarding profile that sends to syslog, Panorama or a cloud logging service.")
+    disabled = [r.name for r in rules if r.disabled]
+    if disabled:
+        out.add("info", "RULE-DISABLED", "%d disabled rule(s)" % len(disabled), "%s: %s" % (name, ", ".join(disabled)),
+                "Disabled rules do nothing, but one click brings them back.", "Delete the ones you no longer need.")
+
+    default = vsys.find("rulebase/default-security-rules/rules/entry[@name='interzone-default']")
+    if default is not None and text(default, "action") == "allow":
+        out.add("critical", "DEFAULT-ALLOW", "The interzone default rule allows traffic", name,
+                "Traffic between zones that matches no rule is let through instead of dropped.",
+                "Set interzone-default back to deny.")
+    if default is None or text(default, "log-end") != "yes":
+        out.add("low", "DEFAULT-LOG", "Traffic dropped by the default rule is not logged", name,
+                "Port scans and blocked attempts between zones don't appear in the Traffic log.",
+                "Override interzone-default and turn on Log at Session End.")
+
+    for zone in vsys.findall("zone/entry"):
+        zone_name = clean(zone.get("name"))
+        if zone_name in internet and not text(zone, "network/zone-protection-profile"):
+            out.add("medium", "ZONE-PROTECT", "Internet zone has no zone protection profile", "%s, zone '%s'" % (name, zone_name),
+                    "Floods, port scans and malformed packets from the internet are not limited.",
+                    "Create a zone protection profile and attach it to the zone. Start with alert thresholds.")
+    return len(active)
+
+
+def check_management(device, internet, out):
+    system = device.find("deviceconfig/system")
+    if system is None:
+        system = ET.Element("system")
+    if system.find("permitted-ip/entry") is None:
+        out.add("medium", "MGMT-PERMIT", "Management port accepts any source address", "Device > Setup > Interfaces > Management",
+                "Any device that can route to the management port can try to sign in.",
+                "Add your admin workstation or management subnet to Permitted IP Addresses. Include your own address first.")
+    clear = [s for s in ("http", "telnet") if text(system, "service/disable-" + s) == "no"]
+    if clear:
+        out.add("high", "MGMT-CLEAR", "Management port allows " + " and ".join(clear), "Device > Setup > Interfaces > Management",
+                "Admin passwords cross the network unencrypted.", "Turn them off and use HTTPS and SSH.")
+
+    internet_ifs = internet_interfaces(device)
+    for zone in device.findall("vsys/entry/zone/entry"):
+        if clean(zone.get("name")) in internet:
+            internet_ifs |= set(members(zone, "network/layer3"))
+    profiles = {clean(p.get("name")): p for p in device.findall("network/profiles/interface-management-profile/entry")}
+    for name, node in interface_nodes(device):
+        profile = profiles.get(text(node, "interface-management-profile"))
+        if profile is None:
+            continue
+        services = [s for s in ("https", "ssh", "http", "telnet") if text(profile, s) == "yes"]
+        where = "interface %s, management profile '%s'" % (name, clean(profile.get("name")))
+        limited = profile.find("permitted-ip/entry") is not None
+        if services and name in internet_ifs:
+            out.add("medium" if limited else "critical", "MGMT-INTERNET",
+                    "Firewall admin access on an internet interface: " + ", ".join(services), where,
+                    "Admin sign-in is reachable from " + (
+                        "the listed internet addresses. A flaw in the login page would still be exposed to them." if limited else
+                        "the whole internet. PAN-OS login pages have been attacked in the wild."),
+                    "Remove these services from the profile and manage the firewall from inside or over VPN.")
+        elif set(services) & {"http", "telnet"}:
+            out.add("high", "MGMT-CLEAR", "Unencrypted admin access on an interface", where,
+                    "Admin passwords cross the network unencrypted.", "Turn off HTTP and Telnet in the profile.")
+
+    if text(system, "snmp-setting/access-setting/version/v2c/snmp-community-string"):
+        out.add("low", "MGMT-SNMP", "SNMP v2c is in use", "Device > Setup > Operations > SNMP Setup",
+                "The community string is sent unencrypted.", "Move to SNMPv3.")
+    if system.find("update-schedule/threats/recurring") is None:
+        out.add("medium", "UPDATE-THREATS", "No schedule for Apps & Threats updates", "Device > Dynamic Updates",
+                "Protection goes stale unless someone installs content updates by hand.",
+                "Schedule download-and-install, with a delay threshold if you want a safety margin.")
+
+
+def check_admins(root, out):
+    names = [clean(u.get("name")) for u in root.findall("mgt-config/users/entry")]
+    if "admin" in names:
+        out.add("low", "ADMIN-DEFAULT", "The built-in 'admin' account is still there", "Device > Administrators",
+                "It is the first name attackers try, and shared accounts hide who made a change.",
+                "Create named admin accounts, confirm they work, then delete or lock down 'admin'.")
+    if text(root, "mgt-config/password-complexity/enabled") != "yes":
+        out.add("low", "ADMIN-PASSWORD", "No password complexity rules for admins", "Device > Setup > Management",
+                "Local admin accounts can have weak passwords.", "Turn on Minimum Password Complexity.")
+
+
+def audit(root, internet_zones=None):
+    """Return a report dict for a PAN-OS <config> element."""
+    if root.tag != "config":
+        nested = root.find(".//config")
+        if nested is None:
+            raise AuditError("No <config> element found. Export a named configuration snapshot (XML) from the firewall.")
+        root = nested
+    device = root.find("devices/entry")
+    if device is None:
+        raise AuditError("No device section found in this config.")
+    if device.find("device-group") is not None:
+        raise AuditError("This looks like a Panorama config. Only firewall configs are supported.")
+
+    out = Findings()
+    internet = find_internet_zones(device, internet_zones)
+    notes = []
+    if not internet:
+        notes.append("No internet zone was recognised, so internet exposure checks did not run. Name it with --internet-zone.")
+    known = {clean(z.get("name")) for z in device.findall("vsys/entry/zone/entry")}
+    if internet_zones and set(internet_zones) - known:
+        raise AuditError("No such zone: %s. Zones in this config: %s" % (
+            ", ".join(sorted(set(internet_zones) - known)), ", ".join(sorted(known)) or "none"))
+    rules = sum(check_vsys(v, internet, out) for v in device.findall("vsys/entry"))
+    if not rules:
+        notes.append("No active security rules were found in this config.")
+    if device.find("deviceconfig/system/panorama") is not None:
+        notes.append("This firewall is managed by Panorama. Rules and settings pushed from Panorama may be missing here.")
+    check_management(device, internet, out)
+    check_admins(root, out)
+    out.sort(key=lambda f: SEVERITIES.index(f["severity"]))
+    return {
+        "hostname": text(device, "deviceconfig/system/hostname", "unknown"),
+        "version": clean(root.get("detail-version") or root.get("version")) or "unknown",
+        "internet_zones": sorted(internet), "active_rules": rules, "notes": notes, "findings": list(out),
+    }
+
+
+# ---------- live firewall ----------
+
+def api_call(host, params, key=None, fingerprint=None):
+    """POST to the XML API. Certificates are always checked: by trusted CA, or by exact fingerprint."""
+    context = ssl.create_default_context()
+    if fingerprint:
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE  # replaced by the fingerprint comparison below
+    conn = http.client.HTTPSConnection(host, timeout=60, context=context)
+    try:
+        conn.connect()
+        if fingerprint:
+            actual = hashlib.sha256(conn.sock.getpeercert(binary_form=True)).hexdigest()
+            if actual != re.sub(r"[^0-9a-f]", "", fingerprint.lower()):
+                raise AuditError("Certificate fingerprint does not match. Nothing was sent.\nThe firewall presented: " + actual)
+        headers = {"Content-Type": "application/x-www-form-urlencoded"}
+        if key:
+            headers["X-PAN-KEY"] = key
+        conn.request("POST", "/api/", urllib.parse.urlencode(params), headers)
+        response = conn.getresponse()
+        body = response.read()
+    except ssl.SSLCertVerificationError:
+        raise AuditError(
+            "The firewall's certificate isn't trusted by this computer (normal for a self-signed one). Nothing was sent.\n"
+            "Get its SHA-256 fingerprint from a connection you trust, such as a direct cable, then add --fingerprint <value>:\n"
+            "  openssl s_client -connect %s:443 </dev/null 2>/dev/null | openssl x509 -noout -fingerprint -sha256" % host)
+    except (OSError, http.client.HTTPException) as exc:
+        raise AuditError("Could not reach the firewall at %s: %s" % (host, exc))
+    finally:
+        conn.close()
+    if response.status in (401, 403):
+        raise AuditError("The firewall refused the sign-in or key (HTTP %d)." % response.status)
+    if response.status != 200:
+        raise AuditError("The firewall answered HTTP %d." % response.status)
+    root = parse_xml(body)
+    if root.get("status") != "success":
+        raise AuditError("The firewall returned an error: " + (clean(" ".join(root.itertext())) or "no details"))
+    return root
+
+
+def fetch_config(host, user, fingerprint):
+    if user:
+        password = getpass.getpass("Password for %s: " % user)
+        reply = api_call(host, {"type": "keygen", "user": user, "password": password}, fingerprint=fingerprint)
+        key = text(reply, "result/key")
+    else:
+        key = os.environ.get("PANOS_API_KEY") or getpass.getpass("API key (hidden): ")
+    if not key:
+        raise AuditError("No API key.")
+    return api_call(host, {"type": "op", "cmd": "<show><config><running></running></config></show>"}, key, fingerprint)
+
+
+# ---------- output ----------
+
+def print_report(report):
+    colors = {"critical": "1;31", "high": "31", "medium": "33", "low": "36", "info": "2"}
+    use_color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+    counts = {s: sum(f["severity"] == s for f in report["findings"]) for s in SEVERITIES}
+    print("Firewall: %(hostname)s   PAN-OS: %(version)s   Active rules: %(active_rules)d" % report)
+    print("Internet zones: " + (", ".join(report["internet_zones"]) or "none recognised"))
+    for note in report["notes"]:
+        print("NOTE: " + note)
+    print("Findings: " + ", ".join("%d %s" % (counts[s], s) for s in SEVERITIES) + "\n")
+    for f in report["findings"]:
+        label = f["severity"].upper()
+        if use_color:
+            label = "\033[%sm%s\033[0m" % (colors[f["severity"]], label)
+        print("[%s] %s (%s)\n  Where: %s\n  Why:   %s\n  Fix:   %s\n" % (
+            label, f["title"], f["check"], f["where"], f["why"], f["fix"]))
+    print("These checks cover common mistakes, not everything. A short list does not prove the firewall is secure.")
+    print("Check the PAN-OS version for known vulnerabilities: https://paloalto.masonlanders.com")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Read-only security audit of a PAN-OS firewall configuration.")
+    parser.add_argument("config", nargs="?", help="exported config file (XML)")
+    parser.add_argument("--host", help="read the running config from this firewall instead")
+    parser.add_argument("--user", help="sign in as this admin instead of using an API key")
+    parser.add_argument("--fingerprint", help="SHA-256 fingerprint of the firewall's self-signed certificate")
+    parser.add_argument("--internet-zone", action="append", metavar="ZONE", help="zone facing the internet (repeatable; default: detected)")
+    parser.add_argument("--json", action="store_true", help="print JSON")
+    args = parser.parse_args()
+    if bool(args.config) == bool(args.host):
+        parser.error("give either a config file or --host")
+    try:
+        if args.host:
+            root = fetch_config(args.host, args.user, args.fingerprint)
+        else:
+            with open(args.config, "rb") as handle:
+                root = parse_xml(handle.read())
+        report = audit(root, args.internet_zone)
+    except (AuditError, OSError) as exc:
+        print("Error: %s" % exc, file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print_report(report)
+    # 1 when something serious was found, so it can fail a scheduled job.
+    return 1 if any(f["severity"] in ("critical", "high") for f in report["findings"]) else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

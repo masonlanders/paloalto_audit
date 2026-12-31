@@ -565,7 +565,7 @@ def pdf_report(report, light=False):
                   [(i["action"], "ink2", False)], [(i["plan"], "ink2", False)]] for i in items if i["step"] == step["step"]]
     table = {"columns": [("ID", 62), ("Severity", 54), ("Finding", 158), ("Action to resolve", 150), ("Plan", 100)], "rows": rows}
     return report_pdf.build(
-        app="PAN-OS Config Audit", title="Security audit report",
+        app="PAN-OS Config Audit", icon="audit", title="Security audit report",
         facts=[("Firewall", report["hostname"]), ("PAN-OS version", report["version"]), ("Active rules", str(report["active_rules"])),
                ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],

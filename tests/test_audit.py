@@ -305,7 +305,7 @@ class Plan(unittest.TestCase):
 
 class Pdf(unittest.TestCase):
     def build(self, items):
-        return report_pdf.build("App", "T", [("Name", "x")], [("High", 1, "red")], ["note"], [("Findings", "", items)])
+        return report_pdf.build("App", "audit", "T", [("Name", "x")], [("High", 1, "red")], ["note"], [("Findings", "", items)])
 
     def item(self, text):
         return {"tag": "high", "color": "red", "ref": text, "title": text, "rows": [("Where", text)]}

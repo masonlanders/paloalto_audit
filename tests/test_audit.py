@@ -9,10 +9,12 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import date
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 import audit
+import licensing
 import report_pdf
 
 SAMPLE = pathlib.Path(ROOT, "sample", "config.xml").read_bytes()
@@ -110,7 +112,7 @@ class LiveApi(unittest.TestCase):
         self.addCleanup(os.environ.pop, "PANOS_API_KEY")
 
     def test_reads_config_with_matching_fingerprint(self):
-        report = audit.audit(audit.fetch_config(self.host, None, self.fingerprint))
+        report = audit.audit(audit.fetch_config(self.host, "test-key", self.fingerprint))
         self.assertEqual(report["hostname"], "demo-fw")
         path, key, body = self.requests[0]
         self.assertEqual(key, "test-key")
@@ -119,8 +121,112 @@ class LiveApi(unittest.TestCase):
     def test_key_is_not_sent_to_untrusted_server(self):
         for fingerprint in (None, "00" * 32):
             with self.assertRaises(audit.AuditError):
-                audit.fetch_config(self.host, None, fingerprint)
+                audit.fetch_config(self.host, "test-key", fingerprint)
         self.assertEqual(self.requests, [])
+
+
+class Recommendations(unittest.TestCase):
+    def titles(self, *changes):
+        xml = SAMPLE
+        for old, new in changes:
+            self.assertIn(old, xml)
+            xml = xml.replace(old, new, 1)
+        report = audit.audit(audit.parse_xml(xml))
+        return {r["title"] for r in report["recommendations"]}, report["in_place"]
+
+    def test_sample_gets_suggestions(self):
+        titles, good = self.titles()
+        self.assertFalse([g for g in good if "six main types" in g])  # its profile group is not in the file
+        self.assertLessEqual({"Add a second step to admin sign-in", "Set time servers", "Set up a DNS sinkhole",
+                              "Block known bad addresses", "Lock accounts after failed sign-ins"}, titles)
+
+    def test_suggestion_goes_away_once_done(self):
+        titles, good = self.titles((b"</system>", b"<ntp-servers><primary-ntp-server><ntp-server-address>pool.ntp.org"
+                                    b"</ntp-server-address></primary-ntp-server></ntp-servers></system><setting><management>"
+                                    b"<idle-timeout>10</idle-timeout><admin-lockout><failed-attempts>5</failed-attempts>"
+                                    b"</admin-lockout></management></setting>"))
+        self.assertFalse({"Set time servers", "Sign idle admins out sooner", "Lock accounts after failed sign-ins"} & titles)
+        self.assertIn("The clock is synced with NTP.", good)
+
+    def test_profile_groups(self):
+        group = (b"<zone>", b"<profile-group><entry name='default-protect'><virus><member>default</member></virus>"
+                 b"<spyware><member>sink</member></spyware><url-filtering><member>web</member></url-filtering></entry></profile-group>"
+                 b"<profiles><spyware><entry name='sink'><botnet-domains><sinkhole/></botnet-domains></entry></spyware>"
+                 b"<url-filtering><entry name='web'><block><member>malware</member></block></entry></url-filtering></profiles><zone>")
+        titles, _ = self.titles(group)
+        self.assertLessEqual({"Fill the gaps in your security profiles", "Block dangerous website categories"}, titles)
+        self.assertNotIn("Set up a DNS sinkhole", titles)
+
+    def test_unused_objects(self):
+        objects = (b"<zone>", b"<address><entry name='home-pc'/><entry name='old-nas'/></address>"
+                   b"<external-list><entry name='my-list'/></external-list><zone>")
+        report = audit.audit(audit.parse_xml(SAMPLE.replace(*objects)))
+        seen = {r["title"]: r["seen"] for r in report["recommendations"]}
+        self.assertEqual(seen["Remove unused address objects"], "1 not used anywhere: old-nas.")
+        self.assertIn("my-list", seen["Use or remove your external lists"])
+
+    def test_empty_config(self):
+        report = audit.audit(audit.parse_xml(b"<config><devices><entry name='x'/></devices></config>"))
+        self.assertTrue(report["recommendations"])
+
+
+LICENSES = """
+License entry:
+Feature: Threat Prevention
+Serial: 000000000000
+Expires: January 01, 2020
+Expired?: yes
+
+License entry:
+Feature: Advanced URL Filtering
+Expires: January 20, 2027
+Expired?: no
+
+License entry:
+Feature: WildFire License
+Expires: Never
+Expired?: no
+"""
+
+
+class Licenses(unittest.TestCase):
+    def check(self, text, used, today=date(2026, 12, 31)):
+        out, recs = audit.Findings(), []
+        licensing.check(licensing.from_text(text), used, False, out, lambda code, *rest: recs.append(code), [], today)
+        return {f["id"] for f in out}, set(recs)
+
+    def test_expired_expiring_and_unused(self):
+        found, recs = self.check(LICENSES, {"virus", "url-filtering"})
+        self.assertEqual(found, {"LICENSE-EXPIRED-THREAT", "LICENSE-SOON-URL"})
+        self.assertEqual(recs, {"LICENSE-UNUSED-WILDFIRE"})
+
+    def test_old_license_replaced_by_a_current_one(self):
+        found, _ = self.check(LICENSES + "Feature: Advanced Threat Prevention\nExpires: June 01, 2028\nExpired?: no\n", None)
+        self.assertNotIn("LICENSE-EXPIRED-THREAT", found)
+
+    def test_profile_without_license(self):
+        self.assertIn("LICENSE-MISSING-WILDFIRE", self.check("Feature: Premium\nExpires: Never\n", {"wildfire-analysis"})[0])
+
+    def test_xml_matches_text(self):
+        xml = b"<r><entry><feature>Threat Prevention</feature><expires>January 01, 2020</expires><expired>yes</expired></entry></r>"
+        self.assertEqual(licensing.from_xml(audit.parse_xml(xml)), licensing.from_text(LICENSES)[:1])
+
+    def test_old_content(self):
+        report = audit.audit(audit.parse_xml(SAMPLE), system_info={"app-release-date": "2020/01/01 10:00:00"})
+        self.assertIn("UPDATE-OLD", [f["id"] for f in report["findings"]])
+
+
+class ActionIds(unittest.TestCase):
+    def test_unique_and_stable(self):
+        report = audit.audit(audit.parse_xml(SAMPLE))
+        ids = [row[0] for row in audit.action_plan(report)]
+        self.assertEqual(len(ids), len(set(ids)))
+        priorities = [row[1] for row in audit.action_plan(report)]
+        self.assertLess(priorities.index("do first"), priorities.index("medium"))
+        self.assertEqual(len(ids), len(report["findings"]) + len(report["recommendations"]))
+        fixed = audit.audit(audit.parse_xml(SAMPLE.replace(b"<log-end>no</log-end>", b"")))
+        kept = {row[0] for row in audit.action_plan(fixed)}
+        self.assertEqual({i for i in ids if i not in kept and not i.startswith("RULE-LOG-")}, set())
 
 
 class Pdf(unittest.TestCase):

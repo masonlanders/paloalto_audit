@@ -20,8 +20,11 @@ import ssl
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
+import zlib
 from datetime import datetime
 
+import hardening
+import licensing
 import report_pdf
 
 CLOSING = ["These checks cover common mistakes, not everything. A short list does not prove the firewall is secure.",
@@ -73,6 +76,7 @@ def text(node, path, default=""):
 
 class Rule:
     def __init__(self, entry, vsys):
+        self.entry = entry
         self.name = clean(entry.get("name"))
         self.vsys = vsys
         self.src_zones = members(entry, "from") or ["any"]
@@ -105,8 +109,14 @@ class Rule:
 
 
 class Findings(list):
-    def add(self, severity, check, title, where, why, fix):
-        self.append({"severity": severity, "check": check, "title": title, "where": where, "why": why, "fix": fix})
+    def add(self, severity, check, title, where, why, fix, key=None):
+        """The ID stays the same between runs, so it can be tracked. key: use when "where" is a list that can change."""
+        # Checks that can hit several rules or zones get a short code made from the place they were found.
+        single = where.startswith("Device > ")
+        item_id = check if single else "%s-%03X" % (check, zlib.crc32((key or where).encode()) & 0xFFF)
+        while any(f["id"] == item_id for f in self):
+            item_id += "X"
+        self.append({"id": item_id, "severity": severity, "check": check, "title": title, "where": where, "why": why, "fix": fix})
 
 
 def is_any(values):
@@ -246,11 +256,11 @@ def check_vsys(vsys, internet, out):
         out.add("low", "RULE-FORWARD", "%d rule(s) don't forward logs" % len(unforwarded),
                 "%s: %s" % (name, ", ".join(unforwarded)),
                 "Logs exist only on the firewall. They roll over when storage fills and could be lost with the device.",
-                "Attach a log forwarding profile that sends to syslog, Panorama or a cloud logging service.")
+                "Attach a log forwarding profile that sends to syslog, Panorama or a cloud logging service.", key=name)
     disabled = [r.name for r in rules if r.disabled]
     if disabled:
         out.add("info", "RULE-DISABLED", "%d disabled rule(s)" % len(disabled), "%s: %s" % (name, ", ".join(disabled)),
-                "Disabled rules do nothing, but one click brings them back.", "Delete the ones you no longer need.")
+                "Disabled rules do nothing, but one click brings them back.", "Delete the ones you no longer need.", key=name)
 
     default = vsys.find("rulebase/default-security-rules/rules/entry[@name='interzone-default']")
     if default is not None and text(default, "action") == "allow":
@@ -268,7 +278,7 @@ def check_vsys(vsys, internet, out):
             out.add("medium", "ZONE-PROTECT", "Internet zone has no zone protection profile", "%s, zone '%s'" % (name, zone_name),
                     "Floods, port scans and malformed packets from the internet are not limited.",
                     "Create a zone protection profile and attach it to the zone. Start with alert thresholds.")
-    return len(active)
+    return active
 
 
 def check_management(device, internet, out):
@@ -327,7 +337,7 @@ def check_admins(root, out):
                 "Local admin accounts can have weak passwords.", "Turn on Minimum Password Complexity.")
 
 
-def audit(root, internet_zones=None):
+def audit(root, internet_zones=None, licenses=None, system_info=None):
     """Return a report dict for a PAN-OS <config> element."""
     if root.tag != "config":
         nested = root.find(".//config")
@@ -349,7 +359,7 @@ def audit(root, internet_zones=None):
     if internet_zones and set(internet_zones) - known:
         raise AuditError("No such zone: %s. Zones in this config: %s" % (
             ", ".join(sorted(set(internet_zones) - known)), ", ".join(sorted(known)) or "none"))
-    rules = sum(check_vsys(v, internet, out) for v in device.findall("vsys/entry"))
+    rules = [r for v in device.findall("vsys/entry") for r in check_vsys(v, internet, out)]
     if not rules:
         notes.append("No active security rules were found in this config.")
     # An unmanaged firewall can still have an empty <panorama> section, so look for a server address.
@@ -358,12 +368,35 @@ def audit(root, internet_zones=None):
         notes.append("This firewall is managed by Panorama. Rules and settings pushed from Panorama may be missing here.")
     check_management(device, internet, out)
     check_admins(root, out)
+    recommendations, in_place = hardening.recommend(root, device, internet, rules, out, licenses)
+    if not licenses:
+        notes.append("Licenses were not checked, because a config file doesn't include them. Add --licenses to check them.")
+    check_content_age(system_info, out)
+    manual = [m for m in hardening.MANUAL_CHECKS if not (licenses and m[0] == "LICENSES")]
     out.sort(key=lambda f: SEVERITIES.index(f["severity"]))
     return {
         "hostname": text(device, "deviceconfig/system/hostname", "unknown"),
         "version": clean(root.get("detail-version") or root.get("version")) or "unknown",
-        "internet_zones": sorted(internet), "active_rules": rules, "notes": notes, "findings": list(out),
+        "internet_zones": sorted(internet), "active_rules": len(rules), "notes": notes, "findings": list(out),
+        "recommendations": recommendations, "in_place": in_place, "manual_checks": [{"id": "MANUAL-" + m[0], "text": m[1]} for m in manual],
     }
+
+
+def check_content_age(system_info, out):
+    released = licensing.parse_day(((system_info or {}).get("app-release-date") or "")[:10])
+    age = (datetime.now().date() - released).days if released else 0
+    if age > 14:
+        out.add("high", "UPDATE-OLD", "Threat content is %d days old" % age, "Device > Dynamic Updates",
+                "The firewall can't recognise attacks and applications added since %s." % released,
+                "Check the license and the update schedule, then install the latest Applications and Threats version.")
+
+
+def action_plan(report):
+    """Every item to act on, most urgent first: (id, priority, what)."""
+    order = ["critical", "high", "do first", "medium", "worth doing", "low", "optional", "info"]
+    rows = [(f["id"], f["severity"], "%s (%s)" % (f["title"], f["where"])) for f in report["findings"]] + [
+        (r["id"], r["priority"], r["title"]) for r in report["recommendations"]]
+    return sorted(rows, key=lambda row: order.index(row[1]))
 
 
 # ---------- live firewall ----------
@@ -406,7 +439,7 @@ def api_call(host, params, key=None, fingerprint=None):
     return root
 
 
-def fetch_config(host, user, fingerprint):
+def get_key(host, user, fingerprint):
     if user:
         password = getpass.getpass("Password for %s: " % user)
         reply = api_call(host, {"type": "keygen", "user": user, "password": password}, fingerprint=fingerprint)
@@ -415,6 +448,25 @@ def fetch_config(host, user, fingerprint):
         key = os.environ.get("PANOS_API_KEY") or getpass.getpass("API key (hidden): ")
     if not key:
         raise AuditError("No API key.")
+    return key
+
+
+def fetch_extras(host, key, fingerprint):
+    """License and version details. The audit still runs if this account may not read them."""
+    licenses, info = None, None
+    try:
+        licenses = licensing.from_xml(api_call(host, {"type": "op", "cmd": "<request><license><info></info></license></request>"}, key, fingerprint))
+    except AuditError as exc:
+        print("Could not read licenses: %s" % exc, file=sys.stderr)
+    try:
+        system = api_call(host, {"type": "op", "cmd": "<show><system><info></info></system></show>"}, key, fingerprint).find("result/system")
+        info = {n.tag: clean(n.text) for n in system} if system is not None else None
+    except AuditError as exc:
+        print("Could not read system info: %s" % exc, file=sys.stderr)
+    return licenses, info
+
+
+def fetch_config(host, key, fingerprint):
     return api_call(host, {"type": "op", "cmd": "<show><config><running></running></config></show>"}, key, fingerprint)
 
 
@@ -433,14 +485,23 @@ def print_report(report):
         label = f["severity"].upper()
         if use_color:
             label = "\033[%sm%s\033[0m" % (colors[f["severity"]], label)
-        print("[%s] %s (%s)\n  Where: %s\n  Why:   %s\n  Fix:   %s\n" % (
-            label, f["title"], f["check"], f["where"], f["why"], f["fix"]))
+        print("[%s] %s: %s\n  Where:   %s\n  Why:     %s\n  Do this: %s\n" % (
+            label, f["id"], f["title"], f["where"], f["why"], f["fix"]))
+    print("RECOMMENDATIONS (hardening and features to consider)\n")
+    for r in report["recommendations"]:
+        print("[%s] %s: %s\n  Seen:    %s\n  Why:     %s\n  Do this: %s\n" % (
+            r["priority"].upper(), clean(r["id"]), clean(r["title"]), clean(r["seen"]), r["why"], r["how"]))
+    for heading, lines in (("ALREADY IN PLACE", report["in_place"]), ("CHECK BY HAND (a config file can't show these)",
+                           ["%(id)s: %(text)s" % m for m in report["manual_checks"]])):
+        if lines:
+            print(heading + "\n" + "\n".join("  - " + clean(line) for line in lines) + "\n")
     for line in CLOSING:
         print(line)
 
 
 def pdf_report(report, light=False):
-    colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim"}
+    colors = {"critical": "red", "high": "orange", "medium": "yellow", "low": "gray", "info": "dim",
+              "do first": "orange", "worth doing": "yellow", "optional": "gray"}
     found = report["findings"]
     return report_pdf.build(
         app="PAN-OS Config Audit", icon="audit", title="Audit report: " + report["hostname"],
@@ -448,10 +509,17 @@ def pdf_report(report, light=False):
                ("Internet zones", ", ".join(report["internet_zones"]) or "none recognised"),
                ("Created", datetime.now().strftime("%Y-%m-%d %H:%M"))],
         tiles=[(s.capitalize(), sum(f["severity"] == s for f in found), colors[s]) for s in SEVERITIES],
-        notes=report["notes"], heading="Findings",
-        items=[{"tag": f["severity"], "color": colors[f["severity"]], "ref": f["check"], "title": f["title"],
-                "rows": [("Where", f["where"]), ("Why", f["why"]), ("Fix", f["fix"])]} for f in found],
-        closing=CLOSING, light=light)
+        notes=report["notes"] + [" ".join(CLOSING)], heading="Findings",
+        items=[{"tag": f["severity"], "color": colors[f["severity"]], "ref": f["id"], "title": f["title"],
+                "rows": [("Where", f["where"]), ("Why", f["why"]), ("Do this", f["fix"])]} for f in found],
+        more=[("Recommendations", "Hardening steps and features to consider, most useful first. Features that need a subscription say so.",
+               [{"tag": r["priority"], "color": colors[r["priority"]],
+                 "ref": r["id"], "title": r["title"], "rows": [("Seen", r["seen"]), ("Why", r["why"]), ("Do this", r["how"])]}
+                for r in report["recommendations"]]),
+              ("Already in place", "", report["in_place"]),
+              ("Check by hand", "A config file can't show these.", ["%(id)s: %(text)s" % m for m in report["manual_checks"]])],
+        plan=[(i, p, colors[p], what) for i, p, what in action_plan(report)],
+        closing=[], light=light)
 
 
 def main():
@@ -461,6 +529,7 @@ def main():
     parser.add_argument("--user", help="sign in as this admin instead of using an API key")
     parser.add_argument("--fingerprint", help="SHA-256 fingerprint of the firewall's self-signed certificate")
     parser.add_argument("--internet-zone", action="append", metavar="ZONE", help="zone facing the internet (repeatable; default: detected)")
+    parser.add_argument("--licenses", metavar="FILE", help="saved output of the CLI command: request license info")
     parser.add_argument("--json", action="store_true", help="print JSON")
     parser.add_argument("--pdf", metavar="FILE.pdf", help="also save a PDF report")
     parser.add_argument("--pdf-light", action="store_true", help="use a light background in the PDF, better for printing")
@@ -469,13 +538,21 @@ def main():
         parser.error("give either a config file or --host")
     if args.pdf and not args.pdf.lower().endswith(".pdf"):
         parser.error("the --pdf file name must end in .pdf")
+    licenses, info = None, None
     try:
         if args.host:
-            root = fetch_config(args.host, args.user, args.fingerprint)
+            key = get_key(args.host, args.user, args.fingerprint)
+            root = fetch_config(args.host, key, args.fingerprint)
+            licenses, info = fetch_extras(args.host, key, args.fingerprint)
         else:
             with open(args.config, "rb") as handle:
                 root = parse_xml(handle.read())
-        report = audit(root, args.internet_zone)
+        if args.licenses:
+            with open(args.licenses, encoding="utf-8", errors="replace") as handle:
+                licenses = licensing.from_text(handle.read())
+            if not licenses:
+                raise AuditError("No licenses found in %s. Save the output of: request license info" % args.licenses)
+        report = audit(root, args.internet_zone, licenses, info)
     except (AuditError, OSError) as exc:
         print("Error: %s" % exc, file=sys.stderr)
         return 2

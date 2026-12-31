@@ -35,11 +35,22 @@ python3 audit.py --host 192.168.1.1 --user audit --fingerprint <sha256>
 | Option | Use |
 |---|---|
 | `--internet-zone ZONE` | Name the internet-facing zone if it isn't detected (repeatable) |
+| `--licenses FILE` | Saved output of the CLI command `request license info`, to check licenses with an exported config. `--host` reads them itself |
 | `--json` | JSON output |
 | `--pdf FILE.pdf` | Also save a PDF report styled like the website |
 | `--pdf-light` | Light background in the PDF, better for printing |
 
 Exit code: `0` nothing critical or high, `1` critical or high findings, `2` the audit could not run.
+
+## What's in the report
+
+Every item has an ID, such as `ADMIN-MFA` or `RULE-LOG-2CC`, that stays the same between runs unless the rule or zone is renamed.
+
+- **Action plan (PDF):** a checklist of everything below, most urgent first.
+- **Findings:** mistakes in rules and settings, plus license problems, by severity.
+- **Recommendations:** hardening steps and features to consider, marked *do first*, *worth doing* or *optional*. They don't affect the exit code.
+- **Already in place:** good practice found in the config.
+- **Check by hand:** things a config file can't show, such as licenses and the master key.
 
 ## Use it safely
 
@@ -53,7 +64,7 @@ Exit code: `0` nothing critical or high, `1` critical or high findings, `2` the 
 
 ## Limits
 
-It looks for common mistakes and can't prove a firewall is secure. It doesn't read NAT, decryption, VPN settings or the contents of security profiles. Panorama configs aren't supported, and rules pushed from Panorama may be missing. For known vulnerabilities, use the [PAN-OS Advisory Check](https://paloalto.masonlanders.com). To test the firewall from the network, use the [PAN-OS Red Team Check](https://github.com/masonlanders/paloalto_redteam).
+It looks for common mistakes and can't prove a firewall is secure. It looks at only the main settings in VPN, NAT, decryption and security profiles. Panorama configs aren't supported, and rules pushed from Panorama may be missing. For known vulnerabilities, use the [PAN-OS Advisory Check](https://paloalto.masonlanders.com). To test the firewall from the network, use the [PAN-OS Red Team Check](https://github.com/masonlanders/paloalto_redteam).
 
 ## Development
 
@@ -63,6 +74,6 @@ It looks for common mistakes and can't prove a firewall is secure. It doesn't re
 python3 -m unittest discover -s tests
 ```
 
-Each check is a few lines in `audit.py`. When adding one, add a mistake to `sample/config.xml` or a test for it. Never commit a real config.
+Rule and setting checks are in `audit.py`, and recommendations are in `hardening.py`, and license checks are in `licensing.py`. When adding one, add a mistake to `sample/config.xml` or a test for it. Never commit a real config.
 
 MIT license.
